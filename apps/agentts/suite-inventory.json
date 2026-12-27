@@ -9079,6 +9079,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "pledgeability-ratio",
+   "file": "tests/test-pledgeability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "pledgeability-ratio trap suite (sequence 2026-12-25ce slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

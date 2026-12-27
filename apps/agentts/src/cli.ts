@@ -1453,6 +1453,7 @@ function usage(): never {
   agentts impoundability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (impoundability-ratio trap, sequence 2026-12-25ce slice 4: list a run's journaled impoundability-ratio records — workflows impoundabilityRatio({name?, op, impoundabilityfigures?, probe?}) durable named configure/query/status, exact Impoundability ratio for impoundabilityfigures parameters (impoundable items over total items, with impounded items over those total items) over configured impoundabilityfigures (impoundabilityratio/impoundableitems/totalitems/impoundeditems journaled, impoundabilityratio exact, bad impoundabilityfigures refused named) so an agent states a Impoundability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts lienability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (lienability-ratio trap, sequence 2026-12-25ce slice 5: list a run's journaled lienability-ratio records — workflows lienabilityRatio({name?, op, lienabilityfigures?, probe?}) durable named configure/query/status, exact Lienability ratio for lienabilityfigures parameters (lienable items over total items, with liened items over those total items) over configured lienabilityfigures (lienabilityratio/lienableitems/totalitems/lieneditems journaled, lienabilityratio exact, bad lienabilityfigures refused named) so an agent states a Lienability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts mortgageability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (mortgageability-ratio trap, sequence 2026-12-25ce slice 6: list a run's journaled mortgageability-ratio records — workflows mortgageabilityRatio({name?, op, mortgageabilityfigures?, probe?}) durable named configure/query/status, exact Mortgageability ratio for mortgageabilityfigures parameters (mortgageable items over total items, with mortgaged items over those total items) over configured mortgageabilityfigures (mortgageabilityratio/mortgageableitems/totalitems/mortgageditems journaled, mortgageabilityratio exact, bad mortgageabilityfigures refused named) so an agent states a Mortgageability ratio of seventy seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts pledgeability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (pledgeability-ratio trap, sequence 2026-12-25ce slice 7: list a run's journaled pledgeability-ratio records — workflows pledgeabilityRatio({name?, op, pledgeabilityfigures?, probe?}) durable named configure/query/status, exact Pledgeability ratio for pledgeabilityfigures parameters (pledgeable items over total items, with pledged items over those total items) over configured pledgeabilityfigures (pledgeabilityratio/pledgeableitems/totalitems/pledgeditems journaled, pledgeabilityratio exact, bad pledgeabilityfigures refused named) so an agent states a Pledgeability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -47612,6 +47613,54 @@ async function cmdMortgageabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Pledgeability ratio list (sequence 2026-12-25ce slice 7):
+ * a run's journaled pledgeability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdPledgeabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`pledgeability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listPledgeabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "pledgeability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no pledgeability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`pledgeability-ratio "${e.name}" ${e.op} ${e.pledgeabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -51739,6 +51788,8 @@ async function main(): Promise<number> {
         return await cmdLienabilityRatio(args);
       case "mortgageability-ratio":
         return await cmdMortgageabilityRatio(args);
+      case "pledgeability-ratio":
+        return await cmdPledgeabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
