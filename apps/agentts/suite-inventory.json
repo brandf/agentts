@@ -7990,6 +7990,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "swipeability-ratio",
+   "file": "tests/test-swipeability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "swipeability-ratio trap suite (sequence 2026-12-25bn slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

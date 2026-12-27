@@ -25623,6 +25623,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.882 swipeability-ratio trap (sequence 2026-12-25bn slice 5)
+
+**What.** `swipeabilityRatio({name?, op, swipeabilityfigures?, probe?})`
+durable named configure/query/status, exact Swipeability ratio for swipeabilityfigures parameters (swipeable decks over total decks, with swiped decks over those total decks) over configured swipeabilityfigures (swipeabilityratio/swipeabledecks/totaldecks/swipeddecks journaled, swipeabilityratio exact, bad swipeabilityfigures refused named) so an agent states a Swipeability ratio of sixty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`swipeability-ratio-configured` / `swipeability-ratio-queried`
+/ `swipeability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure swipeabilityfigures: [610, 1000, 370] journaling
+swipeabilityratio:0.610000|swipeabledecks:610.000000|totaldecks:1000.000000|swipeddecks:370.000000
+and swipedtototal=0.370000; query probe 1 returns swipeabilityratio 0.610000 exact (bad
+swipeabilityfigures, bad probe refused; query before
+configure refused). Status reports the swipeabilityratio/swipedtototal or
+empty. Config carries swipeabilityfigures/result/swipedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts swipeability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SwipeabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-swipeability-ratio.ts`, section `swipeability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

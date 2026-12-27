@@ -885,6 +885,7 @@ import {
   resolveZoomabilityRatioTrap,
   resolveSelectabilityRatioTrap,
   resolveFocusabilityRatioTrap,
+  resolveSwipeabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -27846,6 +27847,30 @@ export class Host {
       }));
   }
 
+  /** Queryable swipeability-ratio (sequence 2026-12-25bn slice 5):
+   * journaled swipeability-ratio-configured, swipeability-ratio-queried, swipeability-ratio-status records, optionally filtered by name. */
+  listSwipeabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`swipeability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`swipeability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["swipeability-ratio-configured", "swipeability-ratio-queried", "swipeability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        swipeabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -34889,6 +34914,11 @@ export class Host {
         // Focusability ratio trap (sequence 2026-12-25bn slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveFocusabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "swipeabilityRatio": {
+        // Swipeability ratio trap (sequence 2026-12-25bn slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveSwipeabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
