@@ -929,6 +929,7 @@ export const WRAPPER_NAMES = new Set([
   "backupabilityRatio",
   "restorabilityRatio",
   "migratabilityRatio",
+  "clonabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1784,6 +1785,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   backupabilityRatio: ["BackupabilityRatioSpec", "BackupabilityRatioResult"],
   restorabilityRatio: ["RestorabilityRatioSpec", "RestorabilityRatioResult"],
   migratabilityRatio: ["MigratabilityRatioSpec", "MigratabilityRatioResult"],
+  clonabilityRatio: ["ClonabilityRatioSpec", "ClonabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

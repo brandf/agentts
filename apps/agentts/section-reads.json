@@ -1077,6 +1077,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-cliffs-delta.ts"
     ],
+    "clonability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-clonability-ratio.ts"
+    ],
     "clopper-pearson": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-clopper-pearson.ts"
@@ -7532,6 +7536,18 @@
       "unresolved path segments: queue.json"
     ],
     "cliffs-delta": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "clonability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
