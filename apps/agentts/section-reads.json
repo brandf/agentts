@@ -1377,6 +1377,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-credit-deposit-ratio.ts"
     ],
+    "creditability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-creditability-ratio.ts"
+    ],
     "critical-path-method": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-critical-path-method.ts"
@@ -8965,6 +8969,18 @@
       "unresolved path segments: queue.json"
     ],
     "credit-deposit-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "creditability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
