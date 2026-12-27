@@ -28223,6 +28223,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.986 enforceability-ratio trap (sequence 2026-12-25cc slice 4)
+
+**What.** `enforceabilityRatio({name?, op, enforceabilityfigures?, probe?})`
+durable named configure/query/status, exact Enforceability ratio for enforceabilityfigures parameters (enforceable items over total items, with enforced items over those total items) over configured enforceabilityfigures (enforceabilityratio/enforceableitems/totalitems/enforceditems journaled, enforceabilityratio exact, bad enforceabilityfigures refused named) so an agent states a Enforceability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`enforceability-ratio-configured` / `enforceability-ratio-queried`
+/ `enforceability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure enforceabilityfigures: [890, 1000, 610] journaling
+enforceabilityratio:0.890000|enforceableitems:890.000000|totalitems:1000.000000|enforceditems:610.000000
+and enforcedtototal=0.610000; query probe 1 returns enforceabilityratio 0.890000 exact (bad
+enforceabilityfigures, bad probe refused; query before
+configure refused). Status reports the enforceabilityratio/enforcedtototal or
+empty. Config carries enforceabilityfigures/result/enforcedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts enforceability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EnforceabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-enforceability-ratio.ts`, section `enforceability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

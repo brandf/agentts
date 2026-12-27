@@ -8926,6 +8926,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "enforceability-ratio",
+   "file": "tests/test-enforceability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "enforceability-ratio trap suite (sequence 2026-12-25cc slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
