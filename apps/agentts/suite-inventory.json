@@ -8989,6 +8989,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "foreclosability-ratio",
+   "file": "tests/test-foreclosability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "foreclosability-ratio trap suite (sequence 2026-12-25cd slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

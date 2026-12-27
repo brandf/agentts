@@ -28398,6 +28398,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.993 foreclosability-ratio trap (sequence 2026-12-25cd slice 4)
+
+**What.** `foreclosabilityRatio({name?, op, foreclosabilityfigures?, probe?})`
+durable named configure/query/status, exact Foreclosability ratio for foreclosabilityfigures parameters (foreclosable items over total items, with foreclosed items over those total items) over configured foreclosabilityfigures (foreclosabilityratio/foreclosableitems/totalitems/forecloseditems journaled, foreclosabilityratio exact, bad foreclosabilityfigures refused named) so an agent states a Foreclosability ratio of seventy eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`foreclosability-ratio-configured` / `foreclosability-ratio-queried`
+/ `foreclosability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure foreclosabilityfigures: [780, 1000, 450] journaling
+foreclosabilityratio:0.780000|foreclosableitems:780.000000|totalitems:1000.000000|forecloseditems:450.000000
+and foreclosedtototal=0.450000; query probe 1 returns foreclosabilityratio 0.780000 exact (bad
+foreclosabilityfigures, bad probe refused; query before
+configure refused). Status reports the foreclosabilityratio/foreclosedtototal or
+empty. Config carries foreclosabilityfigures/result/foreclosedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts foreclosability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ForeclosabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-foreclosability-ratio.ts`, section `foreclosability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
