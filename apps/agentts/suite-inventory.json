@@ -9421,6 +9421,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "receivability-ratio",
+   "file": "tests/test-receivability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "receivability-ratio trap suite (sequence 2026-12-25ck slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
