@@ -4027,6 +4027,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-showability-ratio.ts"
     ],
+    "shutdownability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-shutdownability-ratio.ts"
+    ],
     "sidak-correction": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-sidak-correction.ts"
@@ -16080,6 +16084,18 @@
       "unresolved path segments: queue.json"
     ],
     "showability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "shutdownability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

@@ -27773,6 +27773,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.968 shutdownability-ratio trap (sequence 2026-12-25bz slice 7)
+
+**What.** `shutdownabilityRatio({name?, op, shutdownabilityfigures?, probe?})`
+durable named configure/query/status, exact Shutdownability ratio for shutdownabilityfigures parameters (shutdownable items over total items, with shutdown items over those total items) over configured shutdownabilityfigures (shutdownabilityratio/shutdownableitems/totalitems/shutdownitems journaled, shutdownabilityratio exact, bad shutdownabilityfigures refused named) so an agent states a Shutdownability ratio of eighty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`shutdownability-ratio-configured` / `shutdownability-ratio-queried`
+/ `shutdownability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure shutdownabilityfigures: [850, 1000, 570] journaling
+shutdownabilityratio:0.850000|shutdownableitems:850.000000|totalitems:1000.000000|shutdownitems:570.000000
+and shutdowntototal=0.570000; query probe 1 returns shutdownabilityratio 0.850000 exact (bad
+shutdownabilityfigures, bad probe refused; query before
+configure refused). Status reports the shutdownabilityratio/shutdowntototal or
+empty. Config carries shutdownabilityfigures/result/shutdowntototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts shutdownability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ShutdownabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-shutdownability-ratio.ts`, section `shutdownability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
