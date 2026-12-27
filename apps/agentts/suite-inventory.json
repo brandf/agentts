@@ -8476,6 +8476,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "fetchability-ratio",
+   "file": "tests/test-fetchability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "fetchability-ratio trap suite (sequence 2026-12-25bv slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
