@@ -8404,6 +8404,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "traversability-ratio",
+   "file": "tests/test-traversability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "traversability-ratio trap suite (sequence 2026-12-25bu slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
