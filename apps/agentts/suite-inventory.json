@@ -9412,6 +9412,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "payability-ratio",
+   "file": "tests/test-payability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "payability-ratio trap suite (sequence 2026-12-25ck slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
