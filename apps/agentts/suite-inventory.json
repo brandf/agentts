@@ -8044,6 +8044,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "foldability-ratio",
+   "file": "tests/test-foldability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "foldability-ratio trap suite (sequence 2026-12-25bo slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

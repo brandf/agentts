@@ -25773,6 +25773,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.888 foldability-ratio trap (sequence 2026-12-25bo slice 4)
+
+**What.** `foldabilityRatio({name?, op, foldabilityfigures?, probe?})`
+durable named configure/query/status, exact Foldability ratio for foldabilityfigures parameters (foldable panels over total panels, with folded panels over those total panels) over configured foldabilityfigures (foldabilityratio/foldablepanels/totalpanels/foldedpanels journaled, foldabilityratio exact, bad foldabilityfigures refused named) so an agent states a Foldability ratio of seventy two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`foldability-ratio-configured` / `foldability-ratio-queried`
+/ `foldability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure foldabilityfigures: [720, 1000, 460] journaling
+foldabilityratio:0.720000|foldablepanels:720.000000|totalpanels:1000.000000|foldedpanels:460.000000
+and foldedtototal=0.460000; query probe 1 returns foldabilityratio 0.720000 exact (bad
+foldabilityfigures, bad probe refused; query before
+configure refused). Status reports the foldabilityratio/foldedtototal or
+empty. Config carries foldabilityfigures/result/foldedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts foldability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FoldabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-foldability-ratio.ts`, section `foldability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
