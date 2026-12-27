@@ -1213,6 +1213,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-cooks-distance.ts"
     ],
+    "copyability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-copyability-ratio.ts"
+    ],
     "core-deposit-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-core-deposit-ratio.ts"
@@ -7892,6 +7896,18 @@
       "unresolved path segments: queue.json"
     ],
     "cooks-distance": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "copyability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
