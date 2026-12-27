@@ -8845,6 +8845,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "endorsability-ratio",
+   "file": "tests/test-endorsability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "endorsability-ratio trap suite (sequence 2026-12-25cb slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
