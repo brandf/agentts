@@ -8485,6 +8485,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "savability-ratio",
+   "file": "tests/test-savability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "savability-ratio trap suite (sequence 2026-12-25bv slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

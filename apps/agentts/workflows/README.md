@@ -26998,6 +26998,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.937 savability-ratio trap (sequence 2026-12-25bv slice 4)
+
+**What.** `savabilityRatio({name?, op, savabilityfigures?, probe?})`
+durable named configure/query/status, exact Savability ratio for savabilityfigures parameters (savable items over total items, with saved items over those total items) over configured savabilityfigures (savabilityratio/savableitems/totalitems/saveditems journaled, savabilityratio exact, bad savabilityfigures refused named) so an agent states a Savability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`savability-ratio-configured` / `savability-ratio-queried`
+/ `savability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure savabilityfigures: [730, 1000, 410] journaling
+savabilityratio:0.730000|savableitems:730.000000|totalitems:1000.000000|saveditems:410.000000
+and savedtototal=0.410000; query probe 1 returns savabilityratio 0.730000 exact (bad
+savabilityfigures, bad probe refused; query before
+configure refused). Status reports the savabilityratio/savedtototal or
+empty. Config carries savabilityfigures/result/savedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts savability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SavabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-savability-ratio.ts`, section `savability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

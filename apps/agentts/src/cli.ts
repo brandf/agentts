@@ -1387,6 +1387,7 @@ function usage(): never {
   agentts addressability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (addressability-ratio trap, sequence 2026-12-25bv slice 1: list a run's journaled addressability-ratio records — workflows addressabilityRatio({name?, op, addressabilityfigures?, probe?}) durable named configure/query/status, exact Addressability ratio for addressabilityfigures parameters (addressable items over total items, with addressed items over those total items) over configured addressabilityfigures (addressabilityratio/addressableitems/totalitems/addresseditems journaled, addressabilityratio exact, bad addressabilityfigures refused named) so an agent states a Addressability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts routability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (routability-ratio trap, sequence 2026-12-25bv slice 2: list a run's journaled routability-ratio records — workflows routabilityRatio({name?, op, routabilityfigures?, probe?}) durable named configure/query/status, exact Routability ratio for routabilityfigures parameters (routable items over total items, with routed items over those total items) over configured routabilityfigures (routabilityratio/routableitems/totalitems/routeditems journaled, routabilityratio exact, bad routabilityfigures refused named) so an agent states a Routability ratio of seventy nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts fetchability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fetchability-ratio trap, sequence 2026-12-25bv slice 3: list a run's journaled fetchability-ratio records — workflows fetchabilityRatio({name?, op, fetchabilityfigures?, probe?}) durable named configure/query/status, exact Fetchability ratio for fetchabilityfigures parameters (fetchable items over total items, with fetched items over those total items) over configured fetchabilityfigures (fetchabilityratio/fetchableitems/totalitems/fetcheditems journaled, fetchabilityratio exact, bad fetchabilityfigures refused named) so an agent states a Fetchability ratio of eighty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts savability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (savability-ratio trap, sequence 2026-12-25bv slice 4: list a run's journaled savability-ratio records — workflows savabilityRatio({name?, op, savabilityfigures?, probe?}) durable named configure/query/status, exact Savability ratio for savabilityfigures parameters (savable items over total items, with saved items over those total items) over configured savabilityfigures (savabilityratio/savableitems/totalitems/saveditems journaled, savabilityratio exact, bad savabilityfigures refused named) so an agent states a Savability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -44378,6 +44379,54 @@ async function cmdFetchabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Savability ratio list (sequence 2026-12-25bv slice 4):
+ * a run's journaled savability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdSavabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`savability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSavabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "savability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no savability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`savability-ratio "${e.name}" ${e.op} ${e.savabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -48373,6 +48422,8 @@ async function main(): Promise<number> {
         return await cmdRoutabilityRatio(args);
       case "fetchability-ratio":
         return await cmdFetchabilityRatio(args);
+      case "savability-ratio":
+        return await cmdSavabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
