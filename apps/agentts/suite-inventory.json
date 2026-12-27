@@ -9088,6 +9088,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "hypothecability-ratio",
+   "file": "tests/test-hypothecability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "hypothecability-ratio trap suite (sequence 2026-12-25cf slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

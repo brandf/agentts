@@ -2244,6 +2244,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-hyperloglog.ts"
     ],
+    "hypothecability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-hypothecability-ratio.ts"
+    ],
     "idempotency-key": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-idempotency-key.ts",
@@ -11398,6 +11402,18 @@
       "unresolved path segments: queue.json"
     ],
     "hyperloglog": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "hypothecability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
