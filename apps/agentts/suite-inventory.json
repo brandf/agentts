@@ -8935,6 +8935,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "waivability-ratio",
+   "file": "tests/test-waivability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "waivability-ratio trap suite (sequence 2026-12-25cc slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

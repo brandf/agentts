@@ -4632,6 +4632,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-von-bertalanffy-growth.ts"
     ],
+    "waivability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-waivability-ratio.ts"
+    ],
     "wald-test": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-wald-test.ts"
@@ -17977,6 +17981,18 @@
       "unresolved read arg: this.tickStatePath()"
     ],
     "von-bertalanffy-growth": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "waivability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
