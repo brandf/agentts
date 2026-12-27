@@ -9430,6 +9430,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "collectability-ratio",
+   "file": "tests/test-collectability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "collectability-ratio trap suite (sequence 2026-12-25ck slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
