@@ -8593,6 +8593,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "calibratability-ratio",
+   "file": "tests/test-calibratability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "calibratability-ratio trap suite (sequence 2026-12-25bx slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

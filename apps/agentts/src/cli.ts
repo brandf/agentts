@@ -1399,6 +1399,7 @@ function usage(): never {
   agentts prunability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (prunability-ratio trap, sequence 2026-12-25bw slice 6: list a run's journaled prunability-ratio records — workflows prunabilityRatio({name?, op, prunabilityfigures?, probe?}) durable named configure/query/status, exact Prunability ratio for prunabilityfigures parameters (prunable items over total items, with pruned items over those total items) over configured prunabilityfigures (prunabilityratio/prunableitems/totalitems/pruneditems journaled, prunabilityratio exact, bad prunabilityfigures refused named) so an agent states a Prunability ratio of fifty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts distillability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (distillability-ratio trap, sequence 2026-12-25bw slice 7: list a run's journaled distillability-ratio records — workflows distillabilityRatio({name?, op, distillabilityfigures?, probe?}) durable named configure/query/status, exact Distillability ratio for distillabilityfigures parameters (distillable items over total items, with distilled items over those total items) over configured distillabilityfigures (distillabilityratio/distillableitems/totalitems/distilleditems journaled, distillabilityratio exact, bad distillabilityfigures refused named) so an agent states a Distillability ratio of ninety three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts trainability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (trainability-ratio trap, sequence 2026-12-25bx slice 1: list a run's journaled trainability-ratio records — workflows trainabilityRatio({name?, op, trainabilityfigures?, probe?}) durable named configure/query/status, exact Trainability ratio for trainabilityfigures parameters (trainable items over total items, with trained items over those total items) over configured trainabilityfigures (trainabilityratio/trainableitems/totalitems/traineditems journaled, trainabilityratio exact, bad trainabilityfigures refused named) so an agent states a Trainability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts calibratability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (calibratability-ratio trap, sequence 2026-12-25bx slice 2: list a run's journaled calibratability-ratio records — workflows calibratabilityRatio({name?, op, calibratabilityfigures?, probe?}) durable named configure/query/status, exact Calibratability ratio for calibratabilityfigures parameters (calibratable items over total items, with calibrated items over those total items) over configured calibratabilityfigures (calibratabilityratio/calibratableitems/totalitems/calibrateditems journaled, calibratabilityratio exact, bad calibratabilityfigures refused named) so an agent states a Calibratability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -44966,6 +44967,54 @@ async function cmdTrainabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Calibratability ratio list (sequence 2026-12-25bx slice 2):
+ * a run's journaled calibratability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdCalibratabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`calibratability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listCalibratabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "calibratability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no calibratability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`calibratability-ratio "${e.name}" ${e.op} ${e.calibratabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -48985,6 +49034,8 @@ async function main(): Promise<number> {
         return await cmdDistillabilityRatio(args);
       case "trainability-ratio":
         return await cmdTrainabilityRatio(args);
+      case "calibratability-ratio":
+        return await cmdCalibratabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

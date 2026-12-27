@@ -27298,6 +27298,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.949 calibratability-ratio trap (sequence 2026-12-25bx slice 2)
+
+**What.** `calibratabilityRatio({name?, op, calibratabilityfigures?, probe?})`
+durable named configure/query/status, exact Calibratability ratio for calibratabilityfigures parameters (calibratable items over total items, with calibrated items over those total items) over configured calibratabilityfigures (calibratabilityratio/calibratableitems/totalitems/calibrateditems journaled, calibratabilityratio exact, bad calibratabilityfigures refused named) so an agent states a Calibratability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`calibratability-ratio-configured` / `calibratability-ratio-queried`
+/ `calibratability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure calibratabilityfigures: [690, 1000, 410] journaling
+calibratabilityratio:0.690000|calibratableitems:690.000000|totalitems:1000.000000|calibrateditems:410.000000
+and calibratedtototal=0.410000; query probe 1 returns calibratabilityratio 0.690000 exact (bad
+calibratabilityfigures, bad probe refused; query before
+configure refused). Status reports the calibratabilityratio/calibratedtototal or
+empty. Config carries calibratabilityfigures/result/calibratedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts calibratability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CalibratabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-calibratability-ratio.ts`, section `calibratability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
