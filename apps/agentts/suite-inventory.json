@@ -9151,6 +9151,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "reinsurability-ratio",
+   "file": "tests/test-reinsurability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "reinsurability-ratio trap suite (sequence 2026-12-25cg slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
