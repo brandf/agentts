@@ -8269,6 +8269,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "snapshotability-ratio",
+   "file": "tests/test-snapshotability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "snapshotability-ratio trap suite (sequence 2026-12-25bs slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

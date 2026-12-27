@@ -916,6 +916,7 @@ import {
   resolveRestorabilityRatioTrap,
   resolveMigratabilityRatioTrap,
   resolveClonabilityRatioTrap,
+  resolveSnapshotabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -28621,6 +28622,30 @@ export class Host {
       }));
   }
 
+  /** Queryable snapshotability-ratio (sequence 2026-12-25bs slice 1):
+   * journaled snapshotability-ratio-configured, snapshotability-ratio-queried, snapshotability-ratio-status records, optionally filtered by name. */
+  listSnapshotabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`snapshotability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`snapshotability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["snapshotability-ratio-configured", "snapshotability-ratio-queried", "snapshotability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        snapshotabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -35819,6 +35844,11 @@ export class Host {
         // Clonability ratio trap (sequence 2026-12-25br slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveClonabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "snapshotabilityRatio": {
+        // Snapshotability ratio trap (sequence 2026-12-25bs slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveSnapshotabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
