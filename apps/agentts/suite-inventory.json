@@ -8710,6 +8710,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "corrigibility-ratio",
+   "file": "tests/test-corrigibility-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "corrigibility-ratio trap suite (sequence 2026-12-25bz slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

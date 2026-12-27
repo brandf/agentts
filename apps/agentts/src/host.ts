@@ -965,6 +965,7 @@ import {
   resolveExplainabilityRatioTrap,
   resolveGeneralizabilityRatioTrap,
   resolveTransferabilityRatioTrap,
+  resolveCorrigibilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -29846,6 +29847,30 @@ export class Host {
       }));
   }
 
+  /** Queryable corrigibility-ratio (sequence 2026-12-25bz slice 1):
+   * journaled corrigibility-ratio-configured, corrigibility-ratio-queried, corrigibility-ratio-status records, optionally filtered by name. */
+  listCorrigibilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`corrigibility-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`corrigibility-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["corrigibility-ratio-configured", "corrigibility-ratio-queried", "corrigibility-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        corrigibilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -37289,6 +37314,11 @@ export class Host {
         // Transferability ratio trap (sequence 2026-12-25by slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveTransferabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "corrigibilityRatio": {
+        // Corrigibility ratio trap (sequence 2026-12-25bz slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveCorrigibilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
