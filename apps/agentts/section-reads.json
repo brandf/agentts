@@ -379,6 +379,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-bm25.ts"
     ],
+    "bondability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-bondability-ratio.ts"
+    ],
     "book-value-per-share": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-book-value-per-share.ts"
@@ -5965,6 +5969,18 @@
       "unresolved path segments: queue.json"
     ],
     "bm25": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "bondability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
