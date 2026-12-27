@@ -8458,6 +8458,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "addressability-ratio",
+   "file": "tests/test-addressability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "addressability-ratio trap suite (sequence 2026-12-25bv slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
