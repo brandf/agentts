@@ -876,6 +876,7 @@ export const WRAPPER_NAMES = new Set([
   "embeddabilityRatio",
   "linkabilityRatio",
   "bookmarkabilityRatio",
+  "annotatabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1678,6 +1679,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   embeddabilityRatio: ["EmbeddabilityRatioSpec", "EmbeddabilityRatioResult"],
   linkabilityRatio: ["LinkabilityRatioSpec", "LinkabilityRatioResult"],
   bookmarkabilityRatio: ["BookmarkabilityRatioSpec", "BookmarkabilityRatioResult"],
+  annotatabilityRatio: ["AnnotatabilityRatioSpec", "AnnotatabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

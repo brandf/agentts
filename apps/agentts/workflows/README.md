@@ -25048,6 +25048,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.859 annotatability-ratio trap (sequence 2026-12-25bk slice 3)
+
+**What.** `annotatabilityRatio({name?, op, annotatabilityfigures?, probe?})`
+durable named configure/query/status, exact Annotatability ratio for annotatabilityfigures parameters (annotatable passages over total passages, with annotated passages over those total passages) over configured annotatabilityfigures (annotatabilityratio/annotatablepassages/totalpassages/annotatedpassages journaled, annotatabilityratio exact, bad annotatabilityfigures refused named) so an agent states a Annotatability ratio of fifty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`annotatability-ratio-configured` / `annotatability-ratio-queried`
+/ `annotatability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure annotatabilityfigures: [580, 1000, 330] journaling
+annotatabilityratio:0.580000|annotatablepassages:580.000000|totalpassages:1000.000000|annotatedpassages:330.000000
+and annotatedtototal=0.330000; query probe 1 returns annotatabilityratio 0.580000 exact (bad
+annotatabilityfigures, bad probe refused; query before
+configure refused). Status reports the annotatabilityratio/annotatedtototal or
+empty. Config carries annotatabilityfigures/result/annotatedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts annotatability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AnnotatabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-annotatability-ratio.ts`, section `annotatability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
