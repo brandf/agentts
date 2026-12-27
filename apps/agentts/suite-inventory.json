@@ -8314,6 +8314,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "revertability-ratio",
+   "file": "tests/test-revertability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "revertability-ratio trap suite (sequence 2026-12-25bs slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
