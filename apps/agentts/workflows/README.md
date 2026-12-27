@@ -28523,6 +28523,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.998 distrainability-ratio trap (sequence 2026-12-25ce slice 2)
+
+**What.** `distrainabilityRatio({name?, op, distrainabilityfigures?, probe?})`
+durable named configure/query/status, exact Distrainability ratio for distrainabilityfigures parameters (distrainable items over total items, with distrained items over those total items) over configured distrainabilityfigures (distrainabilityratio/distrainableitems/totalitems/distraineditems journaled, distrainabilityratio exact, bad distrainabilityfigures refused named) so an agent states a Distrainability ratio of sixty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`distrainability-ratio-configured` / `distrainability-ratio-queried`
+/ `distrainability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure distrainabilityfigures: [680, 1000, 340] journaling
+distrainabilityratio:0.680000|distrainableitems:680.000000|totalitems:1000.000000|distraineditems:340.000000
+and distrainedtototal=0.340000; query probe 1 returns distrainabilityratio 0.680000 exact (bad
+distrainabilityfigures, bad probe refused; query before
+configure refused). Status reports the distrainabilityratio/distrainedtototal or
+empty. Config carries distrainabilityfigures/result/distrainedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts distrainability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DistrainabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-distrainability-ratio.ts`, section `distrainability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
