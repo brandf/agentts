@@ -29673,6 +29673,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1044 reimbursability-ratio trap (sequence 2026-12-25ck slice 6)
+
+**What.** `reimbursabilityRatio({name?, op, reimbursabilityfigures?, probe?})`
+durable named configure/query/status, exact Reimbursability ratio for reimbursabilityfigures parameters (reimbursable items over total items, with reimbursed items over those total items) over configured reimbursabilityfigures (reimbursabilityratio/reimbursableitems/totalitems/reimburseditems journaled, reimbursabilityratio exact, bad reimbursabilityfigures refused named) so an agent states a Reimbursability ratio of ninety one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`reimbursability-ratio-configured` / `reimbursability-ratio-queried`
+/ `reimbursability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure reimbursabilityfigures: [910, 1000, 660] journaling
+reimbursabilityratio:0.910000|reimbursableitems:910.000000|totalitems:1000.000000|reimburseditems:660.000000
+and reimbursedtototal=0.660000; query probe 1 returns reimbursabilityratio 0.910000 exact (bad
+reimbursabilityfigures, bad probe refused; query before
+configure refused). Status reports the reimbursabilityratio/reimbursedtototal or
+empty. Config carries reimbursabilityfigures/result/reimbursedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts reimbursability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReimbursabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-reimbursability-ratio.ts`, section `reimbursability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
