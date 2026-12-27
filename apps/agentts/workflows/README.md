@@ -25648,6 +25648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.883 tappability-ratio trap (sequence 2026-12-25bn slice 6)
+
+**What.** `tappabilityRatio({name?, op, tappabilityfigures?, probe?})`
+durable named configure/query/status, exact Tappability ratio for tappabilityfigures parameters (tappable buttons over total buttons, with tapped buttons over those total buttons) over configured tappabilityfigures (tappabilityratio/tappablebuttons/totalbuttons/tappedbuttons journaled, tappabilityratio exact, bad tappabilityfigures refused named) so an agent states a Tappability ratio of eighty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`tappability-ratio-configured` / `tappability-ratio-queried`
+/ `tappability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure tappabilityfigures: [880, 1000, 700] journaling
+tappabilityratio:0.880000|tappablebuttons:880.000000|totalbuttons:1000.000000|tappedbuttons:700.000000
+and tappedtototal=0.700000; query probe 1 returns tappabilityratio 0.880000 exact (bad
+tappabilityfigures, bad probe refused; query before
+configure refused). Status reports the tappabilityratio/tappedtototal or
+empty. Config carries tappabilityfigures/result/tappedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts tappability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TappabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-tappability-ratio.ts`, section `tappability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
