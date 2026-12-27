@@ -8116,6 +8116,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "unlockability-ratio",
+   "file": "tests/test-unlockability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "unlockability-ratio trap suite (sequence 2026-12-25bp slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
