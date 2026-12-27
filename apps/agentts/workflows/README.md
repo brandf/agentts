@@ -28948,6 +28948,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1015 discountability-ratio trap (sequence 2026-12-25cg slice 5)
+
+**What.** `discountabilityRatio({name?, op, discountabilityfigures?, probe?})`
+durable named configure/query/status, exact Discountability ratio for discountabilityfigures parameters (discountable items over total items, with discounted items over those total items) over configured discountabilityfigures (discountabilityratio/discountableitems/totalitems/discounteditems journaled, discountabilityratio exact, bad discountabilityfigures refused named) so an agent states a Discountability ratio of eighty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`discountability-ratio-configured` / `discountability-ratio-queried`
+/ `discountability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure discountabilityfigures: [870, 1000, 590] journaling
+discountabilityratio:0.870000|discountableitems:870.000000|totalitems:1000.000000|discounteditems:590.000000
+and discountedtototal=0.590000; query probe 1 returns discountabilityratio 0.870000 exact (bad
+discountabilityfigures, bad probe refused; query before
+configure refused). Status reports the discountabilityratio/discountedtototal or
+empty. Config carries discountabilityfigures/result/discountedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts discountability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DiscountabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-discountability-ratio.ts`, section `discountability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

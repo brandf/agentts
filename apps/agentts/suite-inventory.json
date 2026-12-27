@@ -9187,6 +9187,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "discountability-ratio",
+   "file": "tests/test-discountability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "discountability-ratio trap suite (sequence 2026-12-25cg slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
