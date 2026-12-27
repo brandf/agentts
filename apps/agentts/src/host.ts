@@ -941,6 +941,7 @@ import {
   resolveRoutabilityRatioTrap,
   resolveFetchabilityRatioTrap,
   resolveSavabilityRatioTrap,
+  resolveRenderabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -29246,6 +29247,30 @@ export class Host {
       }));
   }
 
+  /** Queryable renderability-ratio (sequence 2026-12-25bv slice 5):
+   * journaled renderability-ratio-configured, renderability-ratio-queried, renderability-ratio-status records, optionally filtered by name. */
+  listRenderabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`renderability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`renderability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["renderability-ratio-configured", "renderability-ratio-queried", "renderability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        renderabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -36569,6 +36594,11 @@ export class Host {
         // Savability ratio trap (sequence 2026-12-25bv slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveSavabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "renderabilityRatio": {
+        // Renderability ratio trap (sequence 2026-12-25bv slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveRenderabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
