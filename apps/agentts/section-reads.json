@@ -3388,6 +3388,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-provision-coverage-ratio.ts"
     ],
+    "prunability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-prunability-ratio.ts"
+    ],
     "pseudo-r-squared": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-pseudo-r-squared.ts"
@@ -14098,6 +14102,18 @@
       "unresolved path segments: queue.json"
     ],
     "provision-coverage-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "prunability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
