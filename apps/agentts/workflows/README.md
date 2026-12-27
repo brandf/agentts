@@ -27823,6 +27823,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.970 constrainability-ratio trap (sequence 2026-12-25ca slice 2)
+
+**What.** `constrainabilityRatio({name?, op, constrainabilityfigures?, probe?})`
+durable named configure/query/status, exact Constrainability ratio for constrainabilityfigures parameters (constrainable items over total items, with constrained items over those total items) over configured constrainabilityfigures (constrainabilityratio/constrainableitems/totalitems/constraineditems journaled, constrainabilityratio exact, bad constrainabilityfigures refused named) so an agent states a Constrainability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`constrainability-ratio-configured` / `constrainability-ratio-queried`
+/ `constrainability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure constrainabilityfigures: [730, 1000, 450] journaling
+constrainabilityratio:0.730000|constrainableitems:730.000000|totalitems:1000.000000|constraineditems:450.000000
+and constrainedtototal=0.450000; query probe 1 returns constrainabilityratio 0.730000 exact (bad
+constrainabilityfigures, bad probe refused; query before
+configure refused). Status reports the constrainabilityratio/constrainedtototal or
+empty. Config carries constrainabilityfigures/result/constrainedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts constrainability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ConstrainabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-constrainability-ratio.ts`, section `constrainability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
