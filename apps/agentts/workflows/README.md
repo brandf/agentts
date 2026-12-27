@@ -26248,6 +26248,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.907 downloadability-ratio trap (sequence 2026-12-25br slice 2)
+
+**What.** `downloadabilityRatio({name?, op, downloadabilityfigures?, probe?})`
+durable named configure/query/status, exact Downloadability ratio for downloadabilityfigures parameters (downloadable files over total files, with downloaded files over those total files) over configured downloadabilityfigures (downloadabilityratio/downloadablefiles/totalfiles/downloadedfiles journaled, downloadabilityratio exact, bad downloadabilityfigures refused named) so an agent states a Downloadability ratio of ninety two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`downloadability-ratio-configured` / `downloadability-ratio-queried`
+/ `downloadability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure downloadabilityfigures: [920, 1000, 610] journaling
+downloadabilityratio:0.920000|downloadablefiles:920.000000|totalfiles:1000.000000|downloadedfiles:610.000000
+and downloadedtototal=0.610000; query probe 1 returns downloadabilityratio 0.920000 exact (bad
+downloadabilityfigures, bad probe refused; query before
+configure refused). Status reports the downloadabilityratio/downloadedtototal or
+empty. Config carries downloadabilityfigures/result/downloadedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts downloadability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DownloadabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-downloadability-ratio.ts`, section `downloadability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
