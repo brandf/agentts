@@ -1432,6 +1432,7 @@ function usage(): never {
   agentts licensability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (licensability-ratio trap, sequence 2026-12-25cb slice 4: list a run's journaled licensability-ratio records — workflows licensabilityRatio({name?, op, licensabilityfigures?, probe?}) durable named configure/query/status, exact Licensability ratio for licensabilityfigures parameters (licensable items over total items, with licensed items over those total items) over configured licensabilityfigures (licensabilityratio/licensableitems/totalitems/licenseditems journaled, licensabilityratio exact, bad licensabilityfigures refused named) so an agent states a Licensability ratio of sixty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts delegatability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (delegatability-ratio trap, sequence 2026-12-25cb slice 5: list a run's journaled delegatability-ratio records — workflows delegatabilityRatio({name?, op, delegatabilityfigures?, probe?}) durable named configure/query/status, exact Delegatability ratio for delegatabilityfigures parameters (delegatable items over total items, with delegated items over those total items) over configured delegatabilityfigures (delegatabilityratio/delegatableitems/totalitems/delegateditems journaled, delegatabilityratio exact, bad delegatabilityfigures refused named) so an agent states a Delegatability ratio of eighty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts escalatability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (escalatability-ratio trap, sequence 2026-12-25cb slice 6: list a run's journaled escalatability-ratio records — workflows escalatabilityRatio({name?, op, escalatabilityfigures?, probe?}) durable named configure/query/status, exact Escalatability ratio for escalatabilityfigures parameters (escalatable items over total items, with escalated items over those total items) over configured escalatabilityfigures (escalatabilityratio/escalatableitems/totalitems/escalateditems journaled, escalatabilityratio exact, bad escalatabilityfigures refused named) so an agent states a Escalatability ratio of seventy four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts deescalatability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (deescalatability-ratio trap, sequence 2026-12-25cb slice 7: list a run's journaled deescalatability-ratio records — workflows deescalatabilityRatio({name?, op, deescalatabilityfigures?, probe?}) durable named configure/query/status, exact Deescalatability ratio for deescalatabilityfigures parameters (deescalatable items over total items, with deescalated items over those total items) over configured deescalatabilityfigures (deescalatabilityratio/deescalatableitems/totalitems/deescalateditems journaled, deescalatabilityratio exact, bad deescalatabilityfigures refused named) so an agent states a Deescalatability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -46583,6 +46584,54 @@ async function cmdEscalatabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Deescalatability ratio list (sequence 2026-12-25cb slice 7):
+ * a run's journaled deescalatability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdDeescalatabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`deescalatability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listDeescalatabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "deescalatability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no deescalatability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`deescalatability-ratio "${e.name}" ${e.op} ${e.deescalatabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -50668,6 +50717,8 @@ async function main(): Promise<number> {
         return await cmdDelegatabilityRatio(args);
       case "escalatability-ratio":
         return await cmdEscalatabilityRatio(args);
+      case "deescalatability-ratio":
+        return await cmdDeescalatabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

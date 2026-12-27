@@ -28123,6 +28123,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.982 deescalatability-ratio trap (sequence 2026-12-25cb slice 7)
+
+**What.** `deescalatabilityRatio({name?, op, deescalatabilityfigures?, probe?})`
+durable named configure/query/status, exact Deescalatability ratio for deescalatabilityfigures parameters (deescalatable items over total items, with deescalated items over those total items) over configured deescalatabilityfigures (deescalatabilityratio/deescalatableitems/totalitems/deescalateditems journaled, deescalatabilityratio exact, bad deescalatabilityfigures refused named) so an agent states a Deescalatability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`deescalatability-ratio-configured` / `deescalatability-ratio-queried`
+/ `deescalatability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure deescalatabilityfigures: [690, 1000, 410] journaling
+deescalatabilityratio:0.690000|deescalatableitems:690.000000|totalitems:1000.000000|deescalateditems:410.000000
+and deescalatedtototal=0.410000; query probe 1 returns deescalatabilityratio 0.690000 exact (bad
+deescalatabilityfigures, bad probe refused; query before
+configure refused). Status reports the deescalatabilityratio/deescalatedtototal or
+empty. Config carries deescalatabilityfigures/result/deescalatedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts deescalatability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DeescalatabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-deescalatability-ratio.ts`, section `deescalatability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
