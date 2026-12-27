@@ -8305,6 +8305,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "patchability-ratio",
+   "file": "tests/test-patchability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "patchability-ratio trap suite (sequence 2026-12-25bs slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
