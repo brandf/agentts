@@ -1370,6 +1370,7 @@ function usage(): never {
   agentts patchability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (patchability-ratio trap, sequence 2026-12-25bs slice 5: list a run's journaled patchability-ratio records — workflows patchabilityRatio({name?, op, patchabilityfigures?, probe?}) durable named configure/query/status, exact Patchability ratio for patchabilityfigures parameters (patchable items over total items, with patched items over those total items) over configured patchabilityfigures (patchabilityratio/patchableitems/totalitems/patcheditems journaled, patchabilityratio exact, bad patchabilityfigures refused named) so an agent states a Patchability ratio of eighty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts revertability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (revertability-ratio trap, sequence 2026-12-25bs slice 6: list a run's journaled revertability-ratio records — workflows revertabilityRatio({name?, op, revertabilityfigures?, probe?}) durable named configure/query/status, exact Revertability ratio for revertabilityfigures parameters (revertable items over total items, with reverted items over those total items) over configured revertabilityfigures (revertabilityratio/revertableitems/totalitems/reverteditems journaled, revertabilityratio exact, bad revertabilityfigures refused named) so an agent states a Revertability ratio of seventy six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts serializability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (serializability-ratio trap, sequence 2026-12-25bs slice 7: list a run's journaled serializability-ratio records — workflows serializabilityRatio({name?, op, serializabilityfigures?, probe?}) durable named configure/query/status, exact Serializability ratio for serializabilityfigures parameters (serializable items over total items, with serialized items over those total items) over configured serializabilityfigures (serializabilityratio/serializableitems/totalitems/serializeditems journaled, serializabilityratio exact, bad serializabilityfigures refused named) so an agent states a Serializability ratio of ninety percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts deserializability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (deserializability-ratio trap, sequence 2026-12-25bt slice 1: list a run's journaled deserializability-ratio records — workflows deserializabilityRatio({name?, op, deserializabilityfigures?, probe?}) durable named configure/query/status, exact Deserializability ratio for deserializabilityfigures parameters (deserializable items over total items, with deserialized items over those total items) over configured deserializabilityfigures (deserializabilityratio/deserializableitems/totalitems/deserializeditems journaled, deserializabilityratio exact, bad deserializabilityfigures refused named) so an agent states a Deserializability ratio of eighty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -43545,6 +43546,54 @@ async function cmdSerializabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Deserializability ratio list (sequence 2026-12-25bt slice 1):
+ * a run's journaled deserializability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdDeserializabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`deserializability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listDeserializabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "deserializability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no deserializability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`deserializability-ratio "${e.name}" ${e.op} ${e.deserializabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -47506,6 +47555,8 @@ async function main(): Promise<number> {
         return await cmdRevertabilityRatio(args);
       case "serializability-ratio":
         return await cmdSerializabilityRatio(args);
+      case "deserializability-ratio":
+        return await cmdDeserializabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
