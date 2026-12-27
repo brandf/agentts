@@ -8296,6 +8296,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "diffability-ratio",
+   "file": "tests/test-diffability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "diffability-ratio trap suite (sequence 2026-12-25bs slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
