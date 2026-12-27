@@ -26048,6 +26048,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.899 dimmability-ratio trap (sequence 2026-12-25bq slice 1)
+
+**What.** `dimmabilityRatio({name?, op, dimmabilityfigures?, probe?})`
+durable named configure/query/status, exact Dimmability ratio for dimmabilityfigures parameters (dimmable lights over total lights, with dimmed lights over those total lights) over configured dimmabilityfigures (dimmabilityratio/dimmablelights/totallights/dimmedlights journaled, dimmabilityratio exact, bad dimmabilityfigures refused named) so an agent states a Dimmability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`dimmability-ratio-configured` / `dimmability-ratio-queried`
+/ `dimmability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure dimmabilityfigures: [840, 1000, 560] journaling
+dimmabilityratio:0.840000|dimmablelights:840.000000|totallights:1000.000000|dimmedlights:560.000000
+and dimmedtototal=0.560000; query probe 1 returns dimmabilityratio 0.840000 exact (bad
+dimmabilityfigures, bad probe refused; query before
+configure refused). Status reports the dimmabilityratio/dimmedtototal or
+empty. Config carries dimmabilityfigures/result/dimmedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts dimmability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DimmabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-dimmability-ratio.ts`, section `dimmability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
