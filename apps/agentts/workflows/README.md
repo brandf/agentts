@@ -28148,6 +28148,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.983 adjudicability-ratio trap (sequence 2026-12-25cc slice 1)
+
+**What.** `adjudicabilityRatio({name?, op, adjudicabilityfigures?, probe?})`
+durable named configure/query/status, exact Adjudicability ratio for adjudicabilityfigures parameters (adjudicable items over total items, with adjudicated items over those total items) over configured adjudicabilityfigures (adjudicabilityratio/adjudicableitems/totalitems/adjudicateditems journaled, adjudicabilityratio exact, bad adjudicabilityfigures refused named) so an agent states a Adjudicability ratio of eighty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`adjudicability-ratio-configured` / `adjudicability-ratio-queried`
+/ `adjudicability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure adjudicabilityfigures: [810, 1000, 520] journaling
+adjudicabilityratio:0.810000|adjudicableitems:810.000000|totalitems:1000.000000|adjudicateditems:520.000000
+and adjudicatedtototal=0.520000; query probe 1 returns adjudicabilityratio 0.810000 exact (bad
+adjudicabilityfigures, bad probe refused; query before
+configure refused). Status reports the adjudicabilityratio/adjudicatedtototal or
+empty. Config carries adjudicabilityfigures/result/adjudicatedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts adjudicability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AdjudicabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-adjudicability-ratio.ts`, section `adjudicability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
