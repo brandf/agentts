@@ -25348,6 +25348,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.871 highlightability-ratio trap (sequence 2026-12-25bm slice 1)
+
+**What.** `highlightabilityRatio({name?, op, highlightabilityfigures?, probe?})`
+durable named configure/query/status, exact Highlightability ratio for highlightabilityfigures parameters (highlightable passages over total passages, with highlighted passages over those total passages) over configured highlightabilityfigures (highlightabilityratio/highlightablepassages/totalpassages/highlightedpassages journaled, highlightabilityratio exact, bad highlightabilityfigures refused named) so an agent states a Highlightability ratio of seventy four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`highlightability-ratio-configured` / `highlightability-ratio-queried`
+/ `highlightability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure highlightabilityfigures: [740, 1000, 510] journaling
+highlightabilityratio:0.740000|highlightablepassages:740.000000|totalpassages:1000.000000|highlightedpassages:510.000000
+and highlightedtototal=0.510000; query probe 1 returns highlightabilityratio 0.740000 exact (bad
+highlightabilityfigures, bad probe refused; query before
+configure refused). Status reports the highlightabilityratio/highlightedtototal or
+empty. Config carries highlightabilityfigures/result/highlightedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts highlightability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HighlightabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-highlightability-ratio.ts`, section `highlightability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
