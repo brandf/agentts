@@ -25323,6 +25323,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.870 quotability-ratio trap (sequence 2026-12-25bl slice 7)
+
+**What.** `quotabilityRatio({name?, op, quotabilityfigures?, probe?})`
+durable named configure/query/status, exact Quotability ratio for quotabilityfigures parameters (quotable passages over total passages, with quoted passages over those total passages) over configured quotabilityfigures (quotabilityratio/quotablepassages/totalpassages/quotedpassages journaled, quotabilityratio exact, bad quotabilityfigures refused named) so an agent states a Quotability ratio of sixty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`quotability-ratio-configured` / `quotability-ratio-queried`
+/ `quotability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure quotabilityfigures: [630, 1000, 390] journaling
+quotabilityratio:0.630000|quotablepassages:630.000000|totalpassages:1000.000000|quotedpassages:390.000000
+and quotedtototal=0.390000; query probe 1 returns quotabilityratio 0.630000 exact (bad
+quotabilityfigures, bad probe refused; query before
+configure refused). Status reports the quotabilityratio/quotedtototal or
+empty. Config carries quotabilityfigures/result/quotedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts quotability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `QuotabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-quotability-ratio.ts`, section `quotability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

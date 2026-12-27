@@ -7882,6 +7882,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "quotability-ratio",
+   "file": "tests/test-quotability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "quotability-ratio trap suite (sequence 2026-12-25bl slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
