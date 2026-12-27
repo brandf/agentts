@@ -26623,6 +26623,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.922 decodability-ratio trap (sequence 2026-12-25bt slice 3)
+
+**What.** `decodabilityRatio({name?, op, decodabilityfigures?, probe?})`
+durable named configure/query/status, exact Decodability ratio for decodabilityfigures parameters (decodable items over total items, with decoded items over those total items) over configured decodabilityfigures (decodabilityratio/decodableitems/totalitems/decodeditems journaled, decodabilityratio exact, bad decodabilityfigures refused named) so an agent states a Decodability ratio of eighty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`decodability-ratio-configured` / `decodability-ratio-queried`
+/ `decodability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure decodabilityfigures: [820, 1000, 500] journaling
+decodabilityratio:0.820000|decodableitems:820.000000|totalitems:1000.000000|decodeditems:500.000000
+and decodedtototal=0.500000; query probe 1 returns decodabilityratio 0.820000 exact (bad
+decodabilityfigures, bad probe refused; query before
+configure refused). Status reports the decodabilityratio/decodedtototal or
+empty. Config carries decodabilityfigures/result/decodedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts decodability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DecodabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-decodability-ratio.ts`, section `decodability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

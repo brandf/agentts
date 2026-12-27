@@ -939,6 +939,7 @@ export const WRAPPER_NAMES = new Set([
   "serializabilityRatio",
   "deserializabilityRatio",
   "encodabilityRatio",
+  "decodabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1804,6 +1805,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   serializabilityRatio: ["SerializabilityRatioSpec", "SerializabilityRatioResult"],
   deserializabilityRatio: ["DeserializabilityRatioSpec", "DeserializabilityRatioResult"],
   encodabilityRatio: ["EncodabilityRatioSpec", "EncodabilityRatioResult"],
+  decodabilityRatio: ["DecodabilityRatioSpec", "DecodabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -8350,6 +8350,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "decodability-ratio",
+   "file": "tests/test-decodability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "decodability-ratio trap suite (sequence 2026-12-25bt slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
