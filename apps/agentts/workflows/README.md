@@ -26848,6 +26848,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.931 paginability-ratio trap (sequence 2026-12-25bu slice 5)
+
+**What.** `paginabilityRatio({name?, op, paginabilityfigures?, probe?})`
+durable named configure/query/status, exact Paginability ratio for paginabilityfigures parameters (paginable items over total items, with paginated items over those total items) over configured paginabilityfigures (paginabilityratio/paginableitems/totalitems/paginateditems journaled, paginabilityratio exact, bad paginabilityfigures refused named) so an agent states a Paginability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`paginability-ratio-configured` / `paginability-ratio-queried`
+/ `paginability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure paginabilityfigures: [890, 1000, 610] journaling
+paginabilityratio:0.890000|paginableitems:890.000000|totalitems:1000.000000|paginateditems:610.000000
+and paginatedtototal=0.610000; query probe 1 returns paginabilityratio 0.890000 exact (bad
+paginabilityfigures, bad probe refused; query before
+configure refused). Status reports the paginabilityratio/paginatedtototal or
+empty. Config carries paginabilityfigures/result/paginatedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts paginability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PaginabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-paginability-ratio.ts`, section `paginability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -8431,6 +8431,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "paginability-ratio",
+   "file": "tests/test-paginability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "paginability-ratio trap suite (sequence 2026-12-25bu slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
