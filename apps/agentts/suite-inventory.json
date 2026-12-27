@@ -7972,6 +7972,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "selectability-ratio",
+   "file": "tests/test-selectability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "selectability-ratio trap suite (sequence 2026-12-25bn slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
