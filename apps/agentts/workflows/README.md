@@ -26798,6 +26798,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.929 materializability-ratio trap (sequence 2026-12-25bu slice 3)
+
+**What.** `materializabilityRatio({name?, op, materializabilityfigures?, probe?})`
+durable named configure/query/status, exact Materializability ratio for materializabilityfigures parameters (materializable items over total items, with materialized items over those total items) over configured materializabilityfigures (materializabilityratio/materializableitems/totalitems/materializeditems journaled, materializabilityratio exact, bad materializabilityfigures refused named) so an agent states a Materializability ratio of seventy one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`materializability-ratio-configured` / `materializability-ratio-queried`
+/ `materializability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure materializabilityfigures: [710, 1000, 420] journaling
+materializabilityratio:0.710000|materializableitems:710.000000|totalitems:1000.000000|materializeditems:420.000000
+and materializedtototal=0.420000; query probe 1 returns materializabilityratio 0.710000 exact (bad
+materializabilityfigures, bad probe refused; query before
+configure refused). Status reports the materializabilityratio/materializedtototal or
+empty. Config carries materializabilityfigures/result/materializedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts materializability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MaterializabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-materializability-ratio.ts`, section `materializability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
