@@ -25898,6 +25898,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.893 hidability-ratio trap (sequence 2026-12-25bp slice 2)
+
+**What.** `hidabilityRatio({name?, op, hidabilityfigures?, probe?})`
+durable named configure/query/status, exact Hidability ratio for hidabilityfigures parameters (hidable panels over total panels, with hidden panels over those total panels) over configured hidabilityfigures (hidabilityratio/hidablepanels/totalpanels/hiddenpanels journaled, hidabilityratio exact, bad hidabilityfigures refused named) so an agent states a Hidability ratio of sixty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hidability-ratio-configured` / `hidability-ratio-queried`
+/ `hidability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure hidabilityfigures: [670, 1000, 410] journaling
+hidabilityratio:0.670000|hidablepanels:670.000000|totalpanels:1000.000000|hiddenpanels:410.000000
+and hiddentototal=0.410000; query probe 1 returns hidabilityratio 0.670000 exact (bad
+hidabilityfigures, bad probe refused; query before
+configure refused). Status reports the hidabilityratio/hiddentototal or
+empty. Config carries hidabilityfigures/result/hiddentototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hidability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HidabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hidability-ratio.ts`, section `hidability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
