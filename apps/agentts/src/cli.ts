@@ -1442,6 +1442,7 @@ function usage(): never {
   agentts indemnifiability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (indemnifiability-ratio trap, sequence 2026-12-25cc slice 7: list a run's journaled indemnifiability-ratio records — workflows indemnifiabilityRatio({name?, op, indemnifiabilityfigures?, probe?}) durable named configure/query/status, exact Indemnifiability ratio for indemnifiabilityfigures parameters (indemnifiable items over total items, with indemnified items over those total items) over configured indemnifiabilityfigures (indemnifiabilityratio/indemnifiableitems/totalitems/indemnifieditems journaled, indemnifiabilityratio exact, bad indemnifiabilityfigures refused named) so an agent states a Indemnifiability ratio of sixty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts subrogability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (subrogability-ratio trap, sequence 2026-12-25cd slice 1: list a run's journaled subrogability-ratio records — workflows subrogabilityRatio({name?, op, subrogabilityfigures?, probe?}) durable named configure/query/status, exact Subrogability ratio for subrogabilityfigures parameters (subrogable items over total items, with subrogated items over those total items) over configured subrogabilityfigures (subrogabilityratio/subrogableitems/totalitems/subrogateditems journaled, subrogabilityratio exact, bad subrogabilityfigures refused named) so an agent states a Subrogability ratio of eighty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts garnishability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (garnishability-ratio trap, sequence 2026-12-25cd slice 2: list a run's journaled garnishability-ratio records — workflows garnishabilityRatio({name?, op, garnishabilityfigures?, probe?}) durable named configure/query/status, exact Garnishability ratio for garnishabilityfigures parameters (garnishable items over total items, with garnished items over those total items) over configured garnishabilityfigures (garnishabilityratio/garnishableitems/totalitems/garnisheditems journaled, garnishabilityratio exact, bad garnishabilityfigures refused named) so an agent states a Garnishability ratio of seventy one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts attachability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (attachability-ratio trap, sequence 2026-12-25cd slice 3: list a run's journaled attachability-ratio records — workflows attachabilityRatio({name?, op, attachabilityfigures?, probe?}) durable named configure/query/status, exact Attachability ratio for attachabilityfigures parameters (attachable items over total items, with attached items over those total items) over configured attachabilityfigures (attachabilityratio/attachableitems/totalitems/attacheditems journaled, attachabilityratio exact, bad attachabilityfigures refused named) so an agent states a Attachability ratio of sixty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -47073,6 +47074,54 @@ async function cmdGarnishabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Attachability ratio list (sequence 2026-12-25cd slice 3):
+ * a run's journaled attachability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdAttachabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`attachability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listAttachabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "attachability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no attachability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`attachability-ratio "${e.name}" ${e.op} ${e.attachabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -51178,6 +51227,8 @@ async function main(): Promise<number> {
         return await cmdSubrogabilityRatio(args);
       case "garnishability-ratio":
         return await cmdGarnishabilityRatio(args);
+      case "attachability-ratio":
+        return await cmdAttachabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
