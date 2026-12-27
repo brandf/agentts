@@ -912,6 +912,7 @@ import {
   resolveUploadabilityRatioTrap,
   resolveDownloadabilityRatioTrap,
   resolveSyncabilityRatioTrap,
+  resolveBackupabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -28521,6 +28522,30 @@ export class Host {
       }));
   }
 
+  /** Queryable backupability-ratio (sequence 2026-12-25br slice 4):
+   * journaled backupability-ratio-configured, backupability-ratio-queried, backupability-ratio-status records, optionally filtered by name. */
+  listBackupabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`backupability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`backupability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["backupability-ratio-configured", "backupability-ratio-queried", "backupability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        backupabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -35699,6 +35724,11 @@ export class Host {
         // Syncability ratio trap (sequence 2026-12-25br slice 3):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveSyncabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "backupabilityRatio": {
+        // Backupability ratio trap (sequence 2026-12-25br slice 4):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveBackupabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
