@@ -27123,6 +27123,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.942 transpilability-ratio trap (sequence 2026-12-25bw slice 2)
+
+**What.** `transpilabilityRatio({name?, op, transpilabilityfigures?, probe?})`
+durable named configure/query/status, exact Transpilability ratio for transpilabilityfigures parameters (transpilable items over total items, with transpiled items over those total items) over configured transpilabilityfigures (transpilabilityratio/transpilableitems/totalitems/transpileditems journaled, transpilabilityratio exact, bad transpilabilityfigures refused named) so an agent states a Transpilability ratio of seventy six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`transpilability-ratio-configured` / `transpilability-ratio-queried`
+/ `transpilability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure transpilabilityfigures: [760, 1000, 430] journaling
+transpilabilityratio:0.760000|transpilableitems:760.000000|totalitems:1000.000000|transpileditems:430.000000
+and transpiledtototal=0.430000; query probe 1 returns transpilabilityratio 0.760000 exact (bad
+transpilabilityfigures, bad probe refused; query before
+configure refused). Status reports the transpilabilityratio/transpiledtototal or
+empty. Config carries transpilabilityfigures/result/transpiledtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts transpilability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TranspilabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-transpilability-ratio.ts`, section `transpilability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
