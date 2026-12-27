@@ -1726,6 +1726,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-flexibility-ratio.ts"
     ],
+    "flippability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-flippability-ratio.ts"
+    ],
     "floyd-warshall": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-floyd-warshall.ts"
@@ -9370,6 +9374,18 @@
       "unresolved path segments: queue.json"
     ],
     "flexibility-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "flippability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
