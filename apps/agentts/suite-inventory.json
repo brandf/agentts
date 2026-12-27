@@ -9313,6 +9313,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "extendability-ratio",
+   "file": "tests/test-extendability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "extendability-ratio trap suite (sequence 2026-12-25ci slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
