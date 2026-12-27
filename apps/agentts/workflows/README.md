@@ -25998,6 +25998,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.897 mutability-ratio trap (sequence 2026-12-25bp slice 6)
+
+**What.** `mutabilityRatio({name?, op, mutabilityfigures?, probe?})`
+durable named configure/query/status, exact Mutability ratio for mutabilityfigures parameters (mutable channels over total channels, with muted channels over those total channels) over configured mutabilityfigures (mutabilityratio/mutablechannels/totalchannels/mutedchannels journaled, mutabilityratio exact, bad mutabilityfigures refused named) so an agent states a Mutability ratio of eighty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`mutability-ratio-configured` / `mutability-ratio-queried`
+/ `mutability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure mutabilityfigures: [820, 1000, 610] journaling
+mutabilityratio:0.820000|mutablechannels:820.000000|totalchannels:1000.000000|mutedchannels:610.000000
+and mutedtototal=0.610000; query probe 1 returns mutabilityratio 0.820000 exact (bad
+mutabilityfigures, bad probe refused; query before
+configure refused). Status reports the mutabilityratio/mutedtototal or
+empty. Config carries mutabilityfigures/result/mutedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts mutability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MutabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-mutability-ratio.ts`, section `mutability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
