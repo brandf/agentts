@@ -4063,6 +4063,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-set-cover.ts"
     ],
+    "severability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-severability-ratio.ts"
+    ],
     "shamir-secret-sharing": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-shamir-secret-sharing.ts"
@@ -16268,6 +16272,18 @@
       "unresolved path segments: queue.json"
     ],
     "set-cover": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "severability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
