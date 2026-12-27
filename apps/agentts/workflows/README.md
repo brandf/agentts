@@ -25148,6 +25148,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.863 mentionability-ratio trap (sequence 2026-12-25bk slice 7)
+
+**What.** `mentionabilityRatio({name?, op, mentionabilityfigures?, probe?})`
+durable named configure/query/status, exact Mentionability ratio for mentionabilityfigures parameters (mentionable users over total users, with mentioned users over those total users) over configured mentionabilityfigures (mentionabilityratio/mentionableusers/totalusers/mentionedusers journaled, mentionabilityratio exact, bad mentionabilityfigures refused named) so an agent states a Mentionability ratio of fifty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`mentionability-ratio-configured` / `mentionability-ratio-queried`
+/ `mentionability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure mentionabilityfigures: [540, 1000, 290] journaling
+mentionabilityratio:0.540000|mentionableusers:540.000000|totalusers:1000.000000|mentionedusers:290.000000
+and mentionedtototal=0.290000; query probe 1 returns mentionabilityratio 0.540000 exact (bad
+mentionabilityfigures, bad probe refused; query before
+configure refused). Status reports the mentionabilityratio/mentionedtototal or
+empty. Config carries mentionabilityfigures/result/mentionedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts mentionability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MentionabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-mentionability-ratio.ts`, section `mentionability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
