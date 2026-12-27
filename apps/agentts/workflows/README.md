@@ -28873,6 +28873,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1012 retrocedability-ratio trap (sequence 2026-12-25cg slice 2)
+
+**What.** `retrocedabilityRatio({name?, op, retrocedabilityfigures?, probe?})`
+durable named configure/query/status, exact Retrocedability ratio for retrocedabilityfigures parameters (retrocedable items over total items, with retroceded items over those total items) over configured retrocedabilityfigures (retrocedabilityratio/retrocedableitems/totalitems/retrocededitems journaled, retrocedabilityratio exact, bad retrocedabilityfigures refused named) so an agent states a Retrocedability ratio of sixty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`retrocedability-ratio-configured` / `retrocedability-ratio-queried`
+/ `retrocedability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure retrocedabilityfigures: [630, 1000, 310] journaling
+retrocedabilityratio:0.630000|retrocedableitems:630.000000|totalitems:1000.000000|retrocededitems:310.000000
+and retrocededtototal=0.310000; query probe 1 returns retrocedabilityratio 0.630000 exact (bad
+retrocedabilityfigures, bad probe refused; query before
+configure refused). Status reports the retrocedabilityratio/retrocededtototal or
+empty. Config carries retrocedabilityfigures/result/retrocededtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts retrocedability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RetrocedabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-retrocedability-ratio.ts`, section `retrocedability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
