@@ -1050,6 +1050,7 @@ import {
   resolveReimbursabilityRatioTrap,
   resolveCreditabilityRatioTrap,
   resolveDebitabilityRatioTrap,
+  resolveSettleabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -31971,6 +31972,30 @@ export class Host {
       }));
   }
 
+  /** Queryable settleability-ratio (sequence 2026-12-25cl slice 2):
+   * journaled settleability-ratio-configured, settleability-ratio-queried, settleability-ratio-status records, optionally filtered by name. */
+  listSettleabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`settleability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`settleability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["settleability-ratio-configured", "settleability-ratio-queried", "settleability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        settleabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -39839,6 +39864,11 @@ export class Host {
         // Debitability ratio trap (sequence 2026-12-25cl slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveDebitabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "settleabilityRatio": {
+        // Settleability ratio trap (sequence 2026-12-25cl slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveSettleabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
