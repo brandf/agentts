@@ -9277,6 +9277,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "voidability-ratio",
+   "file": "tests/test-voidability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "voidability-ratio trap suite (sequence 2026-12-25ci slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

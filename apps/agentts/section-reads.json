@@ -4772,6 +4772,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-bra246.ts"
     ],
+    "voidability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-voidability-ratio.ts"
+    ],
     "von-bertalanffy-growth": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-von-bertalanffy-growth.ts"
@@ -18559,6 +18563,18 @@
       "unresolved read arg: path.join(resumeDir, \"logs\", rerunTorn + \".log\")",
       "unresolved read arg: path.join(resumeDir, \"logs\", rerunZero + \".log\")",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "voidability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "von-bertalanffy-growth": [
       "dynamic read arg: c",
