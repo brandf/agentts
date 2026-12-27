@@ -878,6 +878,7 @@ import {
   resolveCollapsibilityRatioTrap,
   resolveExpandabilityRatioTrap,
   resolveResizabilityRatioTrap,
+  resolveDraggabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -27671,6 +27672,30 @@ export class Host {
       }));
   }
 
+  /** Queryable draggability-ratio (sequence 2026-12-25bm slice 5):
+   * journaled draggability-ratio-configured, draggability-ratio-queried, draggability-ratio-status records, optionally filtered by name. */
+  listDraggabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`draggability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`draggability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["draggability-ratio-configured", "draggability-ratio-queried", "draggability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        draggabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -34679,6 +34704,11 @@ export class Host {
         // Resizability ratio trap (sequence 2026-12-25bm slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveResizabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "draggabilityRatio": {
+        // Draggability ratio trap (sequence 2026-12-25bm slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveDraggabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
