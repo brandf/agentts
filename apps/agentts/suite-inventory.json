@@ -8791,6 +8791,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "alignability-ratio",
+   "file": "tests/test-alignability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "alignability-ratio trap suite (sequence 2026-12-25ca slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

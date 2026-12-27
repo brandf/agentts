@@ -974,6 +974,7 @@ import {
   resolveShutdownabilityRatioTrap,
   resolveGovernabilityRatioTrap,
   resolveConstrainabilityRatioTrap,
+  resolveAlignabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -30071,6 +30072,30 @@ export class Host {
       }));
   }
 
+  /** Queryable alignability-ratio (sequence 2026-12-25ca slice 3):
+   * journaled alignability-ratio-configured, alignability-ratio-queried, alignability-ratio-status records, optionally filtered by name. */
+  listAlignabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`alignability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`alignability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["alignability-ratio-configured", "alignability-ratio-queried", "alignability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        alignabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -37559,6 +37584,11 @@ export class Host {
         // Constrainability ratio trap (sequence 2026-12-25ca slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveConstrainabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "alignabilityRatio": {
+        // Alignability ratio trap (sequence 2026-12-25ca slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveAlignabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

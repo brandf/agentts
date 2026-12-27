@@ -1421,6 +1421,7 @@ function usage(): never {
   agentts shutdownability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (shutdownability-ratio trap, sequence 2026-12-25bz slice 7: list a run's journaled shutdownability-ratio records — workflows shutdownabilityRatio({name?, op, shutdownabilityfigures?, probe?}) durable named configure/query/status, exact Shutdownability ratio for shutdownabilityfigures parameters (shutdownable items over total items, with shutdown items over those total items) over configured shutdownabilityfigures (shutdownabilityratio/shutdownableitems/totalitems/shutdownitems journaled, shutdownabilityratio exact, bad shutdownabilityfigures refused named) so an agent states a Shutdownability ratio of eighty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts governability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (governability-ratio trap, sequence 2026-12-25ca slice 1: list a run's journaled governability-ratio records — workflows governabilityRatio({name?, op, governabilityfigures?, probe?}) durable named configure/query/status, exact Governability ratio for governabilityfigures parameters (governable items over total items, with governed items over those total items) over configured governabilityfigures (governabilityratio/governableitems/totalitems/governeditems journaled, governabilityratio exact, bad governabilityfigures refused named) so an agent states a Governability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts constrainability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (constrainability-ratio trap, sequence 2026-12-25ca slice 2: list a run's journaled constrainability-ratio records — workflows constrainabilityRatio({name?, op, constrainabilityfigures?, probe?}) durable named configure/query/status, exact Constrainability ratio for constrainabilityfigures parameters (constrainable items over total items, with constrained items over those total items) over configured constrainabilityfigures (constrainabilityratio/constrainableitems/totalitems/constraineditems journaled, constrainabilityratio exact, bad constrainabilityfigures refused named) so an agent states a Constrainability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts alignability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (alignability-ratio trap, sequence 2026-12-25ca slice 3: list a run's journaled alignability-ratio records — workflows alignabilityRatio({name?, op, alignabilityfigures?, probe?}) durable named configure/query/status, exact Alignability ratio for alignabilityfigures parameters (alignable items over total items, with aligned items over those total items) over configured alignabilityfigures (alignabilityratio/alignableitems/totalitems/aligneditems journaled, alignabilityratio exact, bad alignabilityfigures refused named) so an agent states a Alignability ratio of sixty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -46044,6 +46045,54 @@ async function cmdConstrainabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Alignability ratio list (sequence 2026-12-25ca slice 3):
+ * a run's journaled alignability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdAlignabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`alignability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listAlignabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "alignability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no alignability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`alignability-ratio "${e.name}" ${e.op} ${e.alignabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -50107,6 +50156,8 @@ async function main(): Promise<number> {
         return await cmdGovernabilityRatio(args);
       case "constrainability-ratio":
         return await cmdConstrainabilityRatio(args);
+      case "alignability-ratio":
+        return await cmdAlignabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
