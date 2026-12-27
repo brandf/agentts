@@ -4123,6 +4123,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-statutory-liquidity-ratio.ts"
     ],
+    "steerability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-steerability-ratio.ts"
+    ],
     "sterling-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-sterling-ratio.ts"
@@ -16328,6 +16332,18 @@
       "unresolved path segments: queue.json"
     ],
     "statutory-liquidity-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "steerability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

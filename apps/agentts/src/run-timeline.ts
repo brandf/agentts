@@ -5372,6 +5372,12 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("steerability-ratio-")) {
+          const line =
+            `steerability-ratio "${clean(str(ev.name) ?? "?", 60)}" ${kind.slice(19)} key=${str(ev.key) ?? "null"} total=${num(ev.total) ?? "null"} count=${num(ev.count) ?? "null"}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind.startsWith("monte-carlo-")) {
           const line =
             `monte-carlo "${clean(str(ev.name) ?? "?", 60)}" ${kind.slice(12)} key=${str(ev.key) ?? "null"} total=${num(ev.total) ?? "null"} count=${num(ev.count) ?? "null"}`;
