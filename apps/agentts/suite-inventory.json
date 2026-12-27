@@ -9178,6 +9178,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "factorability-ratio",
+   "file": "tests/test-factorability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "factorability-ratio trap suite (sequence 2026-12-25cg slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
