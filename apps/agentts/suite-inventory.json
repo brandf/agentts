@@ -8917,6 +8917,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "mediability-ratio",
+   "file": "tests/test-mediability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "mediability-ratio trap suite (sequence 2026-12-25cc slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
