@@ -1476,6 +1476,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-dixon-q.ts"
     ],
+    "dockability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-dockability-ratio.ts"
+    ],
     "dpll-sat-solver": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-dpll-sat-solver.ts"
@@ -8622,6 +8626,18 @@
       "unresolved path segments: queue.json"
     ],
     "dixon-q": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "dockability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

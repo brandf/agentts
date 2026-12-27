@@ -906,6 +906,7 @@ export const WRAPPER_NAMES = new Set([
   "rotatabilityRatio",
   "flippabilityRatio",
   "foldabilityRatio",
+  "dockabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1738,6 +1739,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   rotatabilityRatio: ["RotatabilityRatioSpec", "RotatabilityRatioResult"],
   flippabilityRatio: ["FlippabilityRatioSpec", "FlippabilityRatioResult"],
   foldabilityRatio: ["FoldabilityRatioSpec", "FoldabilityRatioResult"],
+  dockabilityRatio: ["DockabilityRatioSpec", "DockabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
