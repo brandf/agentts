@@ -998,6 +998,7 @@ export const WRAPPER_NAMES = new Set([
   "certifiabilityRatio",
   "licensabilityRatio",
   "delegatabilityRatio",
+  "escalatabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1922,6 +1923,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   certifiabilityRatio: ["CertifiabilityRatioSpec", "CertifiabilityRatioResult"],
   licensabilityRatio: ["LicensabilityRatioSpec", "LicensabilityRatioResult"],
   delegatabilityRatio: ["DelegatabilityRatioSpec", "DelegatabilityRatioResult"],
+  escalatabilityRatio: ["EscalatabilityRatioSpec", "EscalatabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

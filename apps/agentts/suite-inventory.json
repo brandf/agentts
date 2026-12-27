@@ -8881,6 +8881,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "escalatability-ratio",
+   "file": "tests/test-escalatability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "escalatability-ratio trap suite (sequence 2026-12-25cb slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
