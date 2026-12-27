@@ -3080,6 +3080,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-pielou-evenness.ts"
     ],
+    "pinchability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-pinchability-ratio.ts"
+    ],
     "pinnability-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-pinnability-ratio.ts"
@@ -12930,6 +12934,18 @@
       "unresolved path segments: queue.json"
     ],
     "pielou-evenness": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "pinchability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

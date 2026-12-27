@@ -902,6 +902,7 @@ export const WRAPPER_NAMES = new Set([
   "swipeabilityRatio",
   "tappabilityRatio",
   "pressabilityRatio",
+  "pinchabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1730,6 +1731,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   swipeabilityRatio: ["SwipeabilityRatioSpec", "SwipeabilityRatioResult"],
   tappabilityRatio: ["TappabilityRatioSpec", "TappabilityRatioResult"],
   pressabilityRatio: ["PressabilityRatioSpec", "PressabilityRatioResult"],
+  pinchabilityRatio: ["PinchabilityRatioSpec", "PinchabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
