@@ -8098,6 +8098,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "showability-ratio",
+   "file": "tests/test-showability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "showability-ratio trap suite (sequence 2026-12-25bp slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
