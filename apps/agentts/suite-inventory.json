@@ -8854,6 +8854,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "certifiability-ratio",
+   "file": "tests/test-certifiability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "certifiability-ratio trap suite (sequence 2026-12-25cb slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
