@@ -8773,6 +8773,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "governability-ratio",
+   "file": "tests/test-governability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "governability-ratio trap suite (sequence 2026-12-25ca slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
