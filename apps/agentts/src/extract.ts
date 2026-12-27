@@ -1063,6 +1063,7 @@ export const WRAPPER_NAMES = new Set([
   "disbursabilityRatio",
   "reimbursabilityRatio",
   "creditabilityRatio",
+  "debitabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2052,6 +2053,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   disbursabilityRatio: ["DisbursabilityRatioSpec", "DisbursabilityRatioResult"],
   reimbursabilityRatio: ["ReimbursabilityRatioSpec", "ReimbursabilityRatioResult"],
   creditabilityRatio: ["CreditabilityRatioSpec", "CreditabilityRatioResult"],
+  debitabilityRatio: ["DebitabilityRatioSpec", "DebitabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
