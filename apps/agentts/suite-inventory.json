@@ -8206,6 +8206,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "uploadability-ratio",
+   "file": "tests/test-uploadability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "uploadability-ratio trap suite (sequence 2026-12-25br slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
