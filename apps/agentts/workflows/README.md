@@ -25548,6 +25548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.879 zoomability-ratio trap (sequence 2026-12-25bn slice 2)
+
+**What.** `zoomabilityRatio({name?, op, zoomabilityfigures?, probe?})`
+durable named configure/query/status, exact Zoomability ratio for zoomabilityfigures parameters (zoomable images over total images, with zoomed images over those total images) over configured zoomabilityfigures (zoomabilityratio/zoomableimages/totalimages/zoomedimages journaled, zoomabilityratio exact, bad zoomabilityfigures refused named) so an agent states a Zoomability ratio of sixty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`zoomability-ratio-configured` / `zoomability-ratio-queried`
+/ `zoomability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure zoomabilityfigures: [660, 1000, 410] journaling
+zoomabilityratio:0.660000|zoomableimages:660.000000|totalimages:1000.000000|zoomedimages:410.000000
+and zoomedtototal=0.410000; query probe 1 returns zoomabilityratio 0.660000 exact (bad
+zoomabilityfigures, bad probe refused; query before
+configure refused). Status reports the zoomabilityratio/zoomedtototal or
+empty. Config carries zoomabilityfigures/result/zoomedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts zoomability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ZoomabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-zoomability-ratio.ts`, section `zoomability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
