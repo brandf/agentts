@@ -927,6 +927,7 @@ export const WRAPPER_NAMES = new Set([
   "downloadabilityRatio",
   "syncabilityRatio",
   "backupabilityRatio",
+  "restorabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1780,6 +1781,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   downloadabilityRatio: ["DownloadabilityRatioSpec", "DownloadabilityRatioResult"],
   syncabilityRatio: ["SyncabilityRatioSpec", "SyncabilityRatioResult"],
   backupabilityRatio: ["BackupabilityRatioSpec", "BackupabilityRatioResult"],
+  restorabilityRatio: ["RestorabilityRatioSpec", "RestorabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

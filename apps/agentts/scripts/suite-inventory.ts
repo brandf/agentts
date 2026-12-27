@@ -1045,6 +1045,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-downloadability-ratio.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-syncability-ratio.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-backupability-ratio.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-restorability-ratio.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
