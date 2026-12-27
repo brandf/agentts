@@ -7936,6 +7936,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "hoverability-ratio",
+   "file": "tests/test-hoverability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "hoverability-ratio trap suite (sequence 2026-12-25bm slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
