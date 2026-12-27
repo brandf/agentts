@@ -1327,6 +1327,7 @@ function usage(): never {
   agentts resizability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (resizability-ratio trap, sequence 2026-12-25bm slice 4: list a run's journaled resizability-ratio records — workflows resizabilityRatio({name?, op, resizabilityfigures?, probe?}) durable named configure/query/status, exact Resizability ratio for resizabilityfigures parameters (resizable panes over total panes, with resized panes over those total panes) over configured resizabilityfigures (resizabilityratio/resizablepanes/totalpanes/resizedpanes journaled, resizabilityratio exact, bad resizabilityfigures refused named) so an agent states a Resizability ratio of sixty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts draggability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (draggability-ratio trap, sequence 2026-12-25bm slice 5: list a run's journaled draggability-ratio records — workflows draggabilityRatio({name?, op, draggabilityfigures?, probe?}) durable named configure/query/status, exact Draggability ratio for draggabilityfigures parameters (draggable cards over total cards, with dragged cards over those total cards) over configured draggabilityfigures (draggabilityratio/draggablecards/totalcards/draggedcards journaled, draggabilityratio exact, bad draggabilityfigures refused named) so an agent states a Draggability ratio of fifty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts hoverability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hoverability-ratio trap, sequence 2026-12-25bm slice 6: list a run's journaled hoverability-ratio records — workflows hoverabilityRatio({name?, op, hoverabilityfigures?, probe?}) durable named configure/query/status, exact Hoverability ratio for hoverabilityfigures parameters (hoverable controls over total controls, with hovered controls over those total controls) over configured hoverabilityfigures (hoverabilityratio/hoverablecontrols/totalcontrols/hoveredcontrols journaled, hoverabilityratio exact, bad hoverabilityfigures refused named) so an agent states a Hoverability ratio of seventy seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts clickability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (clickability-ratio trap, sequence 2026-12-25bm slice 7: list a run's journaled clickability-ratio records — workflows clickabilityRatio({name?, op, clickabilityfigures?, probe?}) durable named configure/query/status, exact Clickability ratio for clickabilityfigures parameters (clickable targets over total targets, with clicked targets over those total targets) over configured clickabilityfigures (clickabilityratio/clickabletargets/totaltargets/clickedtargets journaled, clickabilityratio exact, bad clickabilityfigures refused named) so an agent states a Clickability ratio of eighty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -41438,6 +41439,54 @@ async function cmdHoverabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Clickability ratio list (sequence 2026-12-25bm slice 7):
+ * a run's journaled clickability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdClickabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`clickability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listClickabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "clickability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no clickability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`clickability-ratio "${e.name}" ${e.op} ${e.clickabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -45313,6 +45362,8 @@ async function main(): Promise<number> {
         return await cmdDraggabilityRatio(args);
       case "hoverability-ratio":
         return await cmdHoverabilityRatio(args);
+      case "clickability-ratio":
+        return await cmdClickabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
