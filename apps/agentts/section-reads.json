@@ -2388,6 +2388,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-label-propagation.ts"
     ],
+    "labelability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-labelability-ratio.ts"
+    ],
     "lamport-clock": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-lamport-clock.ts"
@@ -11619,6 +11623,18 @@
       "unresolved path segments: queue.json"
     ],
     "label-propagation": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "labelability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
