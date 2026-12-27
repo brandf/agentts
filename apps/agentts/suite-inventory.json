@@ -9259,6 +9259,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "nettingability-ratio",
+   "file": "tests/test-nettingability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "nettingability-ratio trap suite (sequence 2026-12-25ch slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
