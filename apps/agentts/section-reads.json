@@ -3288,6 +3288,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-rarefaction-richness.ts"
     ],
+    "rateability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-rateability-ratio.ts"
+    ],
     "reactability-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-reactability-ratio.ts"
@@ -13487,6 +13491,18 @@
       "unresolved path segments: queue.json"
     ],
     "rarefaction-richness": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "rateability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
