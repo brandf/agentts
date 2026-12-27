@@ -27573,6 +27573,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.960 generalizability-ratio trap (sequence 2026-12-25by slice 6)
+
+**What.** `generalizabilityRatio({name?, op, generalizabilityfigures?, probe?})`
+durable named configure/query/status, exact Generalizability ratio for generalizabilityfigures parameters (generalizable items over total items, with generalized items over those total items) over configured generalizabilityfigures (generalizabilityratio/generalizableitems/totalitems/generalizeditems journaled, generalizabilityratio exact, bad generalizabilityfigures refused named) so an agent states a Generalizability ratio of seventy one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`generalizability-ratio-configured` / `generalizability-ratio-queried`
+/ `generalizability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure generalizabilityfigures: [710, 1000, 430] journaling
+generalizabilityratio:0.710000|generalizableitems:710.000000|totalitems:1000.000000|generalizeditems:430.000000
+and generalizedtototal=0.430000; query probe 1 returns generalizabilityratio 0.710000 exact (bad
+generalizabilityfigures, bad probe refused; query before
+configure refused). Status reports the generalizabilityratio/generalizedtototal or
+empty. Config carries generalizabilityfigures/result/generalizedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts generalizability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GeneralizabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-generalizability-ratio.ts`, section `generalizability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

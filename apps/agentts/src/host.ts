@@ -963,6 +963,7 @@ import {
   resolveGroundabilityRatioTrap,
   resolveSteerabilityRatioTrap,
   resolveExplainabilityRatioTrap,
+  resolveGeneralizabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -29796,6 +29797,30 @@ export class Host {
       }));
   }
 
+  /** Queryable generalizability-ratio (sequence 2026-12-25by slice 6):
+   * journaled generalizability-ratio-configured, generalizability-ratio-queried, generalizability-ratio-status records, optionally filtered by name. */
+  listGeneralizabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`generalizability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`generalizability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["generalizability-ratio-configured", "generalizability-ratio-queried", "generalizability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        generalizabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -37229,6 +37254,11 @@ export class Host {
         // Explainability ratio trap (sequence 2026-12-25by slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveExplainabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "generalizabilityRatio": {
+        // Generalizability ratio trap (sequence 2026-12-25by slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveGeneralizabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
