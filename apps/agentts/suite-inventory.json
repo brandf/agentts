@@ -8584,6 +8584,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "trainability-ratio",
+   "file": "tests/test-trainability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "trainability-ratio trap suite (sequence 2026-12-25bx slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
