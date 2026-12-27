@@ -1365,6 +1365,7 @@ function usage(): never {
   agentts clonability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (clonability-ratio trap, sequence 2026-12-25br slice 7: list a run's journaled clonability-ratio records — workflows clonabilityRatio({name?, op, clonabilityfigures?, probe?}) durable named configure/query/status, exact Clonability ratio for clonabilityfigures parameters (clonable items over total items, with cloned items over those total items) over configured clonabilityfigures (clonabilityratio/clonableitems/totalitems/cloneditems journaled, clonabilityratio exact, bad clonabilityfigures refused named) so an agent states a Clonability ratio of seventy seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts snapshotability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (snapshotability-ratio trap, sequence 2026-12-25bs slice 1: list a run's journaled snapshotability-ratio records — workflows snapshotabilityRatio({name?, op, snapshotabilityfigures?, probe?}) durable named configure/query/status, exact Snapshotability ratio for snapshotabilityfigures parameters (snapshotable items over total items, with snapshotted items over those total items) over configured snapshotabilityfigures (snapshotabilityratio/snapshotableitems/totalitems/snapshotteditems journaled, snapshotabilityratio exact, bad snapshotabilityfigures refused named) so an agent states a Snapshotability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts versionability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (versionability-ratio trap, sequence 2026-12-25bs slice 2: list a run's journaled versionability-ratio records — workflows versionabilityRatio({name?, op, versionabilityfigures?, probe?}) durable named configure/query/status, exact Versionability ratio for versionabilityfigures parameters (versionable items over total items, with versioned items over those total items) over configured versionabilityfigures (versionabilityratio/versionableitems/totalitems/versioneditems journaled, versionabilityratio exact, bad versionabilityfigures refused named) so an agent states a Versionability ratio of seventy nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts branchability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (branchability-ratio trap, sequence 2026-12-25bs slice 3: list a run's journaled branchability-ratio records — workflows branchabilityRatio({name?, op, branchabilityfigures?, probe?}) durable named configure/query/status, exact Branchability ratio for branchabilityfigures parameters (branchable items over total items, with branched items over those total items) over configured branchabilityfigures (branchabilityratio/branchableitems/totalitems/brancheditems journaled, branchabilityratio exact, bad branchabilityfigures refused named) so an agent states a Branchability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -43300,6 +43301,54 @@ async function cmdVersionabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Branchability ratio list (sequence 2026-12-25bs slice 3):
+ * a run's journaled branchability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdBranchabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`branchability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listBranchabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "branchability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no branchability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`branchability-ratio "${e.name}" ${e.op} ${e.branchabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -47251,6 +47300,8 @@ async function main(): Promise<number> {
         return await cmdSnapshotabilityRatio(args);
       case "versionability-ratio":
         return await cmdVersionabilityRatio(args);
+      case "branchability-ratio":
+        return await cmdBranchabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

@@ -8287,6 +8287,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "branchability-ratio",
+   "file": "tests/test-branchability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "branchability-ratio trap suite (sequence 2026-12-25bs slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
