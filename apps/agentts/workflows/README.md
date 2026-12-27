@@ -29373,6 +29373,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1032 lapsability-ratio trap (sequence 2026-12-25cj slice 1)
+
+**What.** `lapsabilityRatio({name?, op, lapsabilityfigures?, probe?})`
+durable named configure/query/status, exact Lapsability ratio for lapsabilityfigures parameters (lapsable items over total items, with lapsed items over those total items) over configured lapsabilityfigures (lapsabilityratio/lapsableitems/totalitems/lapseditems journaled, lapsabilityratio exact, bad lapsabilityfigures refused named) so an agent states a Lapsability ratio of sixty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`lapsability-ratio-configured` / `lapsability-ratio-queried`
+/ `lapsability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure lapsabilityfigures: [620, 1000, 410] journaling
+lapsabilityratio:0.620000|lapsableitems:620.000000|totalitems:1000.000000|lapseditems:410.000000
+and lapsedtototal=0.410000; query probe 1 returns lapsabilityratio 0.620000 exact (bad
+lapsabilityfigures, bad probe refused; query before
+configure refused). Status reports the lapsabilityratio/lapsedtototal or
+empty. Config carries lapsabilityfigures/result/lapsedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts lapsability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LapsabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-lapsability-ratio.ts`, section `lapsability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
