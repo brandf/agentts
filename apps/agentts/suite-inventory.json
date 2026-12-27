@@ -7981,6 +7981,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "focusability-ratio",
+   "file": "tests/test-focusability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "focusability-ratio trap suite (sequence 2026-12-25bn slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
