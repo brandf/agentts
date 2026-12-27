@@ -3797,6 +3797,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-replayability-ratio.ts"
     ],
+    "repleviability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-repleviability-ratio.ts"
+    ],
     "reproducibility-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-reproducibility-ratio.ts"
@@ -15583,6 +15587,18 @@
       "unresolved read arg: host.journalPath(\"eval-src\")"
     ],
     "replayability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "repleviability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
