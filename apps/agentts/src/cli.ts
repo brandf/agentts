@@ -1373,6 +1373,7 @@ function usage(): never {
   agentts deserializability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (deserializability-ratio trap, sequence 2026-12-25bt slice 1: list a run's journaled deserializability-ratio records — workflows deserializabilityRatio({name?, op, deserializabilityfigures?, probe?}) durable named configure/query/status, exact Deserializability ratio for deserializabilityfigures parameters (deserializable items over total items, with deserialized items over those total items) over configured deserializabilityfigures (deserializabilityratio/deserializableitems/totalitems/deserializeditems journaled, deserializabilityratio exact, bad deserializabilityfigures refused named) so an agent states a Deserializability ratio of eighty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts encodability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (encodability-ratio trap, sequence 2026-12-25bt slice 2: list a run's journaled encodability-ratio records — workflows encodabilityRatio({name?, op, encodabilityfigures?, probe?}) durable named configure/query/status, exact Encodability ratio for encodabilityfigures parameters (encodable items over total items, with encoded items over those total items) over configured encodabilityfigures (encodabilityratio/encodableitems/totalitems/encodeditems journaled, encodabilityratio exact, bad encodabilityfigures refused named) so an agent states a Encodability ratio of seventy eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts decodability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (decodability-ratio trap, sequence 2026-12-25bt slice 3: list a run's journaled decodability-ratio records — workflows decodabilityRatio({name?, op, decodabilityfigures?, probe?}) durable named configure/query/status, exact Decodability ratio for decodabilityfigures parameters (decodable items over total items, with decoded items over those total items) over configured decodabilityfigures (decodabilityratio/decodableitems/totalitems/decodeditems journaled, decodabilityratio exact, bad decodabilityfigures refused named) so an agent states a Decodability ratio of eighty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts hashability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hashability-ratio trap, sequence 2026-12-25bt slice 4: list a run's journaled hashability-ratio records — workflows hashabilityRatio({name?, op, hashabilityfigures?, probe?}) durable named configure/query/status, exact Hashability ratio for hashabilityfigures parameters (hashable items over total items, with hashed items over those total items) over configured hashabilityfigures (hashabilityratio/hashableitems/totalitems/hasheditems journaled, hashabilityratio exact, bad hashabilityfigures refused named) so an agent states a Hashability ratio of ninety one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -43692,6 +43693,54 @@ async function cmdDecodabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Hashability ratio list (sequence 2026-12-25bt slice 4):
+ * a run's journaled hashability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdHashabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`hashability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listHashabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "hashability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no hashability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`hashability-ratio "${e.name}" ${e.op} ${e.hashabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -47659,6 +47708,8 @@ async function main(): Promise<number> {
         return await cmdEncodabilityRatio(args);
       case "decodability-ratio":
         return await cmdDecodabilityRatio(args);
+      case "hashability-ratio":
+        return await cmdHashabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
