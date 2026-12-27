@@ -27748,6 +27748,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.967 interruptibility-ratio trap (sequence 2026-12-25bz slice 6)
+
+**What.** `interruptibilityRatio({name?, op, interruptibilityfigures?, probe?})`
+durable named configure/query/status, exact Interruptibility ratio for interruptibilityfigures parameters (interruptible items over total items, with interrupted items over those total items) over configured interruptibilityfigures (interruptibilityratio/interruptibleitems/totalitems/interrupteditems journaled, interruptibilityratio exact, bad interruptibilityfigures refused named) so an agent states a Interruptibility ratio of seventy eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`interruptibility-ratio-configured` / `interruptibility-ratio-queried`
+/ `interruptibility-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure interruptibilityfigures: [780, 1000, 500] journaling
+interruptibilityratio:0.780000|interruptibleitems:780.000000|totalitems:1000.000000|interrupteditems:500.000000
+and interruptedtototal=0.500000; query probe 1 returns interruptibilityratio 0.780000 exact (bad
+interruptibilityfigures, bad probe refused; query before
+configure refused). Status reports the interruptibilityratio/interruptedtototal or
+empty. Config carries interruptibilityfigures/result/interruptedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts interruptibility-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `InterruptibilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-interruptibility-ratio.ts`, section `interruptibility-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
