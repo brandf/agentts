@@ -1471,6 +1471,7 @@ function usage(): never {
   agentts warrantability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (warrantability-ratio trap, sequence 2026-12-25ch slice 1: list a run's journaled warrantability-ratio records — workflows warrantabilityRatio({name?, op, warrantabilityfigures?, probe?}) durable named configure/query/status, exact Warrantability ratio for warrantabilityfigures parameters (warrantable items over total items, with warranted items over those total items) over configured warrantabilityfigures (warrantabilityratio/warrantableitems/totalitems/warranteditems journaled, warrantabilityratio exact, bad warrantabilityfigures refused named) so an agent states a Warrantability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts cosignability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cosignability-ratio trap, sequence 2026-12-25ch slice 2: list a run's journaled cosignability-ratio records — workflows cosignabilityRatio({name?, op, cosignabilityfigures?, probe?}) durable named configure/query/status, exact Cosignability ratio for cosignabilityfigures parameters (cosignable items over total items, with cosigned items over those total items) over configured cosignabilityfigures (cosignabilityratio/cosignableitems/totalitems/cosigneditems journaled, cosignabilityratio exact, bad cosignabilityfigures refused named) so an agent states a Cosignability ratio of seventy one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts countersignability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (countersignability-ratio trap, sequence 2026-12-25ch slice 3: list a run's journaled countersignability-ratio records — workflows countersignabilityRatio({name?, op, countersignabilityfigures?, probe?}) durable named configure/query/status, exact Countersignability ratio for countersignabilityfigures parameters (countersignable items over total items, with countersigned items over those total items) over configured countersignabilityfigures (countersignabilityratio/countersignableitems/totalitems/countersigneditems journaled, countersignabilityratio exact, bad countersignabilityfigures refused named) so an agent states a Countersignability ratio of sixty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts novatability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (novatability-ratio trap, sequence 2026-12-25ch slice 4: list a run's journaled novatability-ratio records — workflows novatabilityRatio({name?, op, novatabilityfigures?, probe?}) durable named configure/query/status, exact Novatability ratio for novatabilityfigures parameters (novatable items over total items, with novated items over those total items) over configured novatabilityfigures (novatabilityratio/novatableitems/totalitems/novateditems journaled, novatabilityratio exact, bad novatabilityfigures refused named) so an agent states a Novatability ratio of fifty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -48494,6 +48495,54 @@ async function cmdCountersignabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Novatability ratio list (sequence 2026-12-25ch slice 4):
+ * a run's journaled novatability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdNovatabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`novatability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listNovatabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "novatability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no novatability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`novatability-ratio "${e.name}" ${e.op} ${e.novatabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -52657,6 +52706,8 @@ async function main(): Promise<number> {
         return await cmdCosignabilityRatio(args);
       case "countersignability-ratio":
         return await cmdCountersignabilityRatio(args);
+      case "novatability-ratio":
+        return await cmdNovatabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
