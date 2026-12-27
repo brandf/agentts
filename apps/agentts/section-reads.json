@@ -4760,6 +4760,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-wald-test.ts"
     ],
+    "warrantability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-warrantability-ratio.ts"
+    ],
     "wasserstein-distance": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-wasserstein-distance.ts"
@@ -18485,6 +18489,18 @@
       "unresolved path segments: queue.json"
     ],
     "wald-test": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "warrantability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

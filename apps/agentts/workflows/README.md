@@ -29023,6 +29023,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1018 warrantability-ratio trap (sequence 2026-12-25ch slice 1)
+
+**What.** `warrantabilityRatio({name?, op, warrantabilityfigures?, probe?})`
+durable named configure/query/status, exact Warrantability ratio for warrantabilityfigures parameters (warrantable items over total items, with warranted items over those total items) over configured warrantabilityfigures (warrantabilityratio/warrantableitems/totalitems/warranteditems journaled, warrantabilityratio exact, bad warrantabilityfigures refused named) so an agent states a Warrantability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`warrantability-ratio-configured` / `warrantability-ratio-queried`
+/ `warrantability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure warrantabilityfigures: [840, 1000, 510] journaling
+warrantabilityratio:0.840000|warrantableitems:840.000000|totalitems:1000.000000|warranteditems:510.000000
+and warrantedtototal=0.510000; query probe 1 returns warrantabilityratio 0.840000 exact (bad
+warrantabilityfigures, bad probe refused; query before
+configure refused). Status reports the warrantabilityratio/warrantedtototal or
+empty. Config carries warrantabilityfigures/result/warrantedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts warrantability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WarrantabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-warrantability-ratio.ts`, section `warrantability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
