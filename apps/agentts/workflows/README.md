@@ -25873,6 +25873,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.892 closability-ratio trap (sequence 2026-12-25bp slice 1)
+
+**What.** `closabilityRatio({name?, op, closabilityfigures?, probe?})`
+durable named configure/query/status, exact Closability ratio for closabilityfigures parameters (closable tabs over total tabs, with closed tabs over those total tabs) over configured closabilityfigures (closabilityratio/closabletabs/totaltabs/closedtabs journaled, closabilityratio exact, bad closabilityfigures refused named) so an agent states a Closability ratio of ninety four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`closability-ratio-configured` / `closability-ratio-queried`
+/ `closability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure closabilityfigures: [940, 1000, 720] journaling
+closabilityratio:0.940000|closabletabs:940.000000|totaltabs:1000.000000|closedtabs:720.000000
+and closedtototal=0.720000; query probe 1 returns closabilityratio 0.940000 exact (bad
+closabilityfigures, bad probe refused; query before
+configure refused). Status reports the closabilityratio/closedtototal or
+empty. Config carries closabilityfigures/result/closedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts closability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ClosabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-closability-ratio.ts`, section `closability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
