@@ -8728,6 +8728,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "contestability-ratio",
+   "file": "tests/test-contestability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "contestability-ratio trap suite (sequence 2026-12-25bz slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
