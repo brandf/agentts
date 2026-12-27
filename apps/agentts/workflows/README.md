@@ -27348,6 +27348,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.951 sparsifiability-ratio trap (sequence 2026-12-25bx slice 4)
+
+**What.** `sparsifiabilityRatio({name?, op, sparsifiabilityfigures?, probe?})`
+durable named configure/query/status, exact Sparsifiability ratio for sparsifiabilityfigures parameters (sparsifiable items over total items, with sparsified items over those total items) over configured sparsifiabilityfigures (sparsifiabilityratio/sparsifiableitems/totalitems/sparsifieditems journaled, sparsifiabilityratio exact, bad sparsifiabilityfigures refused named) so an agent states a Sparsifiability ratio of fifty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sparsifiability-ratio-configured` / `sparsifiability-ratio-queried`
+/ `sparsifiability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure sparsifiabilityfigures: [550, 1000, 290] journaling
+sparsifiabilityratio:0.550000|sparsifiableitems:550.000000|totalitems:1000.000000|sparsifieditems:290.000000
+and sparsifiedtototal=0.290000; query probe 1 returns sparsifiabilityratio 0.550000 exact (bad
+sparsifiabilityfigures, bad probe refused; query before
+configure refused). Status reports the sparsifiabilityratio/sparsifiedtototal or
+empty. Config carries sparsifiabilityfigures/result/sparsifiedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sparsifiability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SparsifiabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sparsifiability-ratio.ts`, section `sparsifiability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
