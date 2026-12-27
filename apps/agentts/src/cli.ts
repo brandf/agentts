@@ -1319,6 +1319,7 @@ function usage(): never {
   agentts archivability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (archivability-ratio trap, sequence 2026-12-25bl slice 3: list a run's journaled archivability-ratio records — workflows archivabilityRatio({name?, op, archivabilityfigures?, probe?}) durable named configure/query/status, exact Archivability ratio for archivabilityfigures parameters (archivable threads over total threads, with archived threads over those total threads) over configured archivabilityfigures (archivabilityratio/archivablethreads/totalthreads/archivedthreads journaled, archivabilityratio exact, bad archivabilityfigures refused named) so an agent states a Archivability ratio of eighty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts reactability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (reactability-ratio trap, sequence 2026-12-25bl slice 4: list a run's journaled reactability-ratio records — workflows reactabilityRatio({name?, op, reactabilityfigures?, probe?}) durable named configure/query/status, exact Reactability ratio for reactabilityfigures parameters (reactable messages over total messages, with reacted messages over those total messages) over configured reactabilityfigures (reactabilityratio/reactablemessages/totalmessages/reactedmessages journaled, reactabilityratio exact, bad reactabilityfigures refused named) so an agent states a Reactability ratio of sixty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts rateability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (rateability-ratio trap, sequence 2026-12-25bl slice 5: list a run's journaled rateability-ratio records — workflows rateabilityRatio({name?, op, rateabilityfigures?, probe?}) durable named configure/query/status, exact Rateability ratio for rateabilityfigures parameters (rateable products over total products, with rated products over those total products) over configured rateabilityfigures (rateabilityratio/rateableproducts/totalproducts/ratedproducts journaled, rateabilityratio exact, bad rateabilityfigures refused named) so an agent states a Rateability ratio of fifty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts flaggability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (flaggability-ratio trap, sequence 2026-12-25bl slice 6: list a run's journaled flaggability-ratio records — workflows flaggabilityRatio({name?, op, flaggabilityfigures?, probe?}) durable named configure/query/status, exact Flaggability ratio for flaggabilityfigures parameters (flaggable comments over total comments, with flagged comments over those total comments) over configured flaggabilityfigures (flaggabilityratio/flaggablecomments/totalcomments/flaggedcomments journaled, flaggabilityratio exact, bad flaggabilityfigures refused named) so an agent states a Flaggability ratio of forty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -41046,6 +41047,54 @@ async function cmdRateabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Flaggability ratio list (sequence 2026-12-25bl slice 6):
+ * a run's journaled flaggability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdFlaggabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`flaggability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listFlaggabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "flaggability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no flaggability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`flaggability-ratio "${e.name}" ${e.op} ${e.flaggabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -44905,6 +44954,8 @@ async function main(): Promise<number> {
         return await cmdReactabilityRatio(args);
       case "rateability-ratio":
         return await cmdRateabilityRatio(args);
+      case "flaggability-ratio":
+        return await cmdFlaggabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

@@ -886,6 +886,7 @@ export const WRAPPER_NAMES = new Set([
   "archivabilityRatio",
   "reactabilityRatio",
   "rateabilityRatio",
+  "flaggabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1698,6 +1699,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   archivabilityRatio: ["ArchivabilityRatioSpec", "ArchivabilityRatioResult"],
   reactabilityRatio: ["ReactabilityRatioSpec", "ReactabilityRatioResult"],
   rateabilityRatio: ["RateabilityRatioSpec", "RateabilityRatioResult"],
+  flaggabilityRatio: ["FlaggabilityRatioSpec", "FlaggabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
