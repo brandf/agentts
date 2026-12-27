@@ -1447,6 +1447,7 @@ function usage(): never {
   agentts redeemability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (redeemability-ratio trap, sequence 2026-12-25cd slice 5: list a run's journaled redeemability-ratio records — workflows redeemabilityRatio({name?, op, redeemabilityfigures?, probe?}) durable named configure/query/status, exact Redeemability ratio for redeemabilityfigures parameters (redeemable items over total items, with redeemed items over those total items) over configured redeemabilityfigures (redeemabilityratio/redeemableitems/totalitems/redeemeditems journaled, redeemabilityratio exact, bad redeemabilityfigures refused named) so an agent states a Redeemability ratio of eighty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts forfeitability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (forfeitability-ratio trap, sequence 2026-12-25cd slice 6: list a run's journaled forfeitability-ratio records — workflows forfeitabilityRatio({name?, op, forfeitabilityfigures?, probe?}) durable named configure/query/status, exact Forfeitability ratio for forfeitabilityfigures parameters (forfeitable items over total items, with forfeited items over those total items) over configured forfeitabilityfigures (forfeitabilityratio/forfeitableitems/totalitems/forfeiteditems journaled, forfeitabilityratio exact, bad forfeitabilityfigures refused named) so an agent states a Forfeitability ratio of fifty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts escheatability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (escheatability-ratio trap, sequence 2026-12-25cd slice 7: list a run's journaled escheatability-ratio records — workflows escheatabilityRatio({name?, op, escheatabilityfigures?, probe?}) durable named configure/query/status, exact Escheatability ratio for escheatabilityfigures parameters (escheatable items over total items, with escheated items over those total items) over configured escheatabilityfigures (escheatabilityratio/escheatableitems/totalitems/escheateditems journaled, escheatabilityratio exact, bad escheatabilityfigures refused named) so an agent states a Escheatability ratio of sixty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts leviability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (leviability-ratio trap, sequence 2026-12-25ce slice 1: list a run's journaled leviability-ratio records — workflows leviabilityRatio({name?, op, leviabilityfigures?, probe?}) durable named configure/query/status, exact Leviability ratio for leviabilityfigures parameters (leviable items over total items, with levied items over those total items) over configured leviabilityfigures (leviabilityratio/leviableitems/totalitems/levieditems journaled, leviabilityratio exact, bad leviabilityfigures refused named) so an agent states a Leviability ratio of seventy five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -47318,6 +47319,54 @@ async function cmdEscheatabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Leviability ratio list (sequence 2026-12-25ce slice 1):
+ * a run's journaled leviability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdLeviabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`leviability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listLeviabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "leviability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no leviability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`leviability-ratio "${e.name}" ${e.op} ${e.leviabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -51433,6 +51482,8 @@ async function main(): Promise<number> {
         return await cmdForfeitabilityRatio(args);
       case "escheatability-ratio":
         return await cmdEscheatabilityRatio(args);
+      case "leviability-ratio":
+        return await cmdLeviabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

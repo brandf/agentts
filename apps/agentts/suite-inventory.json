@@ -9025,6 +9025,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "leviability-ratio",
+   "file": "tests/test-leviability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "leviability-ratio trap suite (sequence 2026-12-25ce slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
