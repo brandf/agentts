@@ -7801,6 +7801,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "subscribability-ratio",
+   "file": "tests/test-subscribability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "subscribability-ratio trap suite (sequence 2026-12-25bk slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
