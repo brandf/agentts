@@ -2939,6 +2939,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-margalef-index.ts"
     ],
+    "marginability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-marginability-ratio.ts"
+    ],
     "markov-chain": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-markov-chain.ts"
@@ -13059,6 +13063,18 @@
       "unresolved path segments: queue.json"
     ],
     "margalef-index": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "marginability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
