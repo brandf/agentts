@@ -28698,6 +28698,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1005 collateralizability-ratio trap (sequence 2026-12-25cf slice 2)
+
+**What.** `collateralizabilityRatio({name?, op, collateralizabilityfigures?, probe?})`
+durable named configure/query/status, exact Collateralizability ratio for collateralizabilityfigures parameters (collateralizable items over total items, with collateralized items over those total items) over configured collateralizabilityfigures (collateralizabilityratio/collateralizableitems/totalitems/collateralizeditems journaled, collateralizabilityratio exact, bad collateralizabilityfigures refused named) so an agent states a Collateralizability ratio of sixty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`collateralizability-ratio-configured` / `collateralizability-ratio-queried`
+/ `collateralizability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure collateralizabilityfigures: [640, 1000, 290] journaling
+collateralizabilityratio:0.640000|collateralizableitems:640.000000|totalitems:1000.000000|collateralizeditems:290.000000
+and collateralizedtototal=0.290000; query probe 1 returns collateralizabilityratio 0.640000 exact (bad
+collateralizabilityfigures, bad probe refused; query before
+configure refused). Status reports the collateralizabilityratio/collateralizedtototal or
+empty. Config carries collateralizabilityfigures/result/collateralizedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts collateralizability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CollateralizabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-collateralizability-ratio.ts`, section `collateralizability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

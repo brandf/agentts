@@ -1140,6 +1140,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-mortgageability-ratio.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-pledgeability-ratio.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-hypothecability-ratio.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-collateralizability-ratio.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
