@@ -28548,6 +28548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.999 sequestrability-ratio trap (sequence 2026-12-25ce slice 3)
+
+**What.** `sequestrabilityRatio({name?, op, sequestrabilityfigures?, probe?})`
+durable named configure/query/status, exact Sequestrability ratio for sequestrabilityfigures parameters (sequestrable items over total items, with sequestered items over those total items) over configured sequestrabilityfigures (sequestrabilityratio/sequestrableitems/totalitems/sequestereditems journaled, sequestrabilityratio exact, bad sequestrabilityfigures refused named) so an agent states a Sequestrability ratio of eighty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sequestrability-ratio-configured` / `sequestrability-ratio-queried`
+/ `sequestrability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure sequestrabilityfigures: [810, 1000, 520] journaling
+sequestrabilityratio:0.810000|sequestrableitems:810.000000|totalitems:1000.000000|sequestereditems:520.000000
+and sequesteredtototal=0.520000; query probe 1 returns sequestrabilityratio 0.810000 exact (bad
+sequestrabilityfigures, bad probe refused; query before
+configure refused). Status reports the sequestrabilityratio/sequesteredtototal or
+empty. Config carries sequestrabilityfigures/result/sequesteredtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sequestrability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SequestrabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sequestrability-ratio.ts`, section `sequestrability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

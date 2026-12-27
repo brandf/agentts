@@ -9043,6 +9043,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "sequestrability-ratio",
+   "file": "tests/test-sequestrability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "sequestrability-ratio trap suite (sequence 2026-12-25ce slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
