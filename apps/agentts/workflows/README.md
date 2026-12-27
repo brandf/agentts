@@ -25848,6 +25848,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.891 maximizability-ratio trap (sequence 2026-12-25bo slice 7)
+
+**What.** `maximizabilityRatio({name?, op, maximizabilityfigures?, probe?})`
+durable named configure/query/status, exact Maximizability ratio for maximizabilityfigures parameters (maximizable windows over total windows, with maximized windows over those total windows) over configured maximizabilityfigures (maximizabilityratio/maximizablewindows/totalwindows/maximizedwindows journaled, maximizabilityratio exact, bad maximizabilityfigures refused named) so an agent states a Maximizability ratio of eighty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`maximizability-ratio-configured` / `maximizability-ratio-queried`
+/ `maximizability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure maximizabilityfigures: [860, 1000, 630] journaling
+maximizabilityratio:0.860000|maximizablewindows:860.000000|totalwindows:1000.000000|maximizedwindows:630.000000
+and maximizedtototal=0.630000; query probe 1 returns maximizabilityratio 0.860000 exact (bad
+maximizabilityfigures, bad probe refused; query before
+configure refused). Status reports the maximizabilityratio/maximizedtototal or
+empty. Config carries maximizabilityfigures/result/maximizedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts maximizability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MaximizabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-maximizability-ratio.ts`, section `maximizability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -1341,6 +1341,7 @@ function usage(): never {
   agentts foldability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (foldability-ratio trap, sequence 2026-12-25bo slice 4: list a run's journaled foldability-ratio records — workflows foldabilityRatio({name?, op, foldabilityfigures?, probe?}) durable named configure/query/status, exact Foldability ratio for foldabilityfigures parameters (foldable panels over total panels, with folded panels over those total panels) over configured foldabilityfigures (foldabilityratio/foldablepanels/totalpanels/foldedpanels journaled, foldabilityratio exact, bad foldabilityfigures refused named) so an agent states a Foldability ratio of seventy two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts dockability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (dockability-ratio trap, sequence 2026-12-25bo slice 5: list a run's journaled dockability-ratio records — workflows dockabilityRatio({name?, op, dockabilityfigures?, probe?}) durable named configure/query/status, exact Dockability ratio for dockabilityfigures parameters (dockable windows over total windows, with docked windows over those total windows) over configured dockabilityfigures (dockabilityratio/dockablewindows/totalwindows/dockedwindows journaled, dockabilityratio exact, bad dockabilityfigures refused named) so an agent states a Dockability ratio of eighty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts minimizability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (minimizability-ratio trap, sequence 2026-12-25bo slice 6: list a run's journaled minimizability-ratio records — workflows minimizabilityRatio({name?, op, minimizabilityfigures?, probe?}) durable named configure/query/status, exact Minimizability ratio for minimizabilityfigures parameters (minimizable windows over total windows, with minimized windows over those total windows) over configured minimizabilityfigures (minimizabilityratio/minimizablewindows/totalwindows/minimizedwindows journaled, minimizabilityratio exact, bad minimizabilityfigures refused named) so an agent states a Minimizability ratio of ninety three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts maximizability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (maximizability-ratio trap, sequence 2026-12-25bo slice 7: list a run's journaled maximizability-ratio records — workflows maximizabilityRatio({name?, op, maximizabilityfigures?, probe?}) durable named configure/query/status, exact Maximizability ratio for maximizabilityfigures parameters (maximizable windows over total windows, with maximized windows over those total windows) over configured maximizabilityfigures (maximizabilityratio/maximizablewindows/totalwindows/maximizedwindows journaled, maximizabilityratio exact, bad maximizabilityfigures refused named) so an agent states a Maximizability ratio of eighty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -42124,6 +42125,54 @@ async function cmdMinimizabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Maximizability ratio list (sequence 2026-12-25bo slice 7):
+ * a run's journaled maximizability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdMaximizabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`maximizability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listMaximizabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "maximizability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no maximizability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`maximizability-ratio "${e.name}" ${e.op} ${e.maximizabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -46027,6 +46076,8 @@ async function main(): Promise<number> {
         return await cmdDockabilityRatio(args);
       case "minimizability-ratio":
         return await cmdMinimizabilityRatio(args);
+      case "maximizability-ratio":
+        return await cmdMaximizabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
