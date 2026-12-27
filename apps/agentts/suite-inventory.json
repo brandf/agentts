@@ -9349,6 +9349,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "expirability-ratio",
+   "file": "tests/test-expirability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "expirability-ratio trap suite (sequence 2026-12-25cj slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
