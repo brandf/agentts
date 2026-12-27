@@ -29073,6 +29073,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1020 countersignability-ratio trap (sequence 2026-12-25ch slice 3)
+
+**What.** `countersignabilityRatio({name?, op, countersignabilityfigures?, probe?})`
+durable named configure/query/status, exact Countersignability ratio for countersignabilityfigures parameters (countersignable items over total items, with countersigned items over those total items) over configured countersignabilityfigures (countersignabilityratio/countersignableitems/totalitems/countersigneditems journaled, countersignabilityratio exact, bad countersignabilityfigures refused named) so an agent states a Countersignability ratio of sixty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`countersignability-ratio-configured` / `countersignability-ratio-queried`
+/ `countersignability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure countersignabilityfigures: [650, 1000, 290] journaling
+countersignabilityratio:0.650000|countersignableitems:650.000000|totalitems:1000.000000|countersigneditems:290.000000
+and countersignedtototal=0.290000; query probe 1 returns countersignabilityratio 0.650000 exact (bad
+countersignabilityfigures, bad probe refused; query before
+configure refused). Status reports the countersignabilityratio/countersignedtototal or
+empty. Config carries countersignabilityfigures/result/countersignedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts countersignability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CountersignabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-countersignability-ratio.ts`, section `countersignability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
