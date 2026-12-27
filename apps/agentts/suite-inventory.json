@@ -8224,6 +8224,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "syncability-ratio",
+   "file": "tests/test-syncability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "syncability-ratio trap suite (sequence 2026-12-25br slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
