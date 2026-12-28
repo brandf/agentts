@@ -1084,6 +1084,7 @@ import {
   resolveMeasurabilityRatioTrap,
   resolveQuantifiabilityRatioTrap,
   resolveBenchmarkabilityRatioTrap,
+  resolveProfilabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -32821,6 +32822,30 @@ export class Host {
       }));
   }
 
+  /** Queryable profilability-ratio (sequence 2026-12-25cq slice 1):
+   * journaled profilability-ratio-configured, profilability-ratio-queried, profilability-ratio-status records, optionally filtered by name. */
+  listProfilabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`profilability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`profilability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["profilability-ratio-configured", "profilability-ratio-queried", "profilability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        profilabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -40859,6 +40884,11 @@ export class Host {
         // Benchmarkability ratio trap (sequence 2026-12-25cp slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveBenchmarkabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "profilabilityRatio": {
+        // Profilability ratio trap (sequence 2026-12-25cq slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveProfilabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

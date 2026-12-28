@@ -1098,6 +1098,7 @@ export const WRAPPER_NAMES = new Set([
   "measurabilityRatio",
   "quantifiabilityRatio",
   "benchmarkabilityRatio",
+  "profilabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2122,6 +2123,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   measurabilityRatio: ["MeasurabilityRatioSpec", "MeasurabilityRatioResult"],
   quantifiabilityRatio: ["QuantifiabilityRatioSpec", "QuantifiabilityRatioResult"],
   benchmarkabilityRatio: ["BenchmarkabilityRatioSpec", "BenchmarkabilityRatioResult"],
+  profilabilityRatio: ["ProfilabilityRatioSpec", "ProfilabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
