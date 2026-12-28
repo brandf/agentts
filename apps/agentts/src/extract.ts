@@ -1141,6 +1141,7 @@ export const WRAPPER_NAMES = new Set([
   "accessionabilityRatio",
   "deaccessionabilityRatio",
   "interlibraryloanabilityRatio",
+  "weedingabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2208,6 +2209,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   accessionabilityRatio: ["AccessionabilityRatioSpec", "AccessionabilityRatioResult"],
   deaccessionabilityRatio: ["DeaccessionabilityRatioSpec", "DeaccessionabilityRatioResult"],
   interlibraryloanabilityRatio: ["InterlibraryloanabilityRatioSpec", "InterlibraryloanabilityRatioResult"],
+  weedingabilityRatio: ["WeedingabilityRatioSpec", "WeedingabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
