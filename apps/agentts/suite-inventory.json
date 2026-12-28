@@ -10483,6 +10483,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "coolability-ratio",
+   "file": "tests/test-coolability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "coolability-ratio trap suite (sequence 2026-12-25db slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
