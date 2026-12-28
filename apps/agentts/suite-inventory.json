@@ -9691,6 +9691,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "demonstrability-ratio",
+   "file": "tests/test-demonstrability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "demonstrability-ratio trap suite (sequence 2026-12-25co slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
