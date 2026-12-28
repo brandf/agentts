@@ -9916,6 +9916,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "summarizability-ratio",
+   "file": "tests/test-summarizability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "summarizability-ratio trap suite (sequence 2026-12-25cs slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
