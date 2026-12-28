@@ -33048,6 +33048,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1179 microwaveability-ratio trap (sequence 2026-12-25de slice 1)
+
+**What.** `microwaveabilityRatio({name?, op, microwaveabilityfigures?, probe?})`
+durable named configure/query/status, exact Microwaveability ratio for microwaveabilityfigures parameters (microwaveable items over total items, with microwaved items over those total items) over configured microwaveabilityfigures (microwaveabilityratio/microwaveableitems/totalitems/microwaveditems journaled, microwaveabilityratio exact, bad microwaveabilityfigures refused named) so an agent states a Microwaveability ratio of ninety three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`microwaveability-ratio-configured` / `microwaveability-ratio-queried`
+/ `microwaveability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure microwaveabilityfigures: [930, 1000, 620] journaling
+microwaveabilityratio:0.930000|microwaveableitems:930.000000|totalitems:1000.000000|microwaveditems:620.000000
+and microwavedtototal=0.620000; query probe 1 returns microwaveabilityratio 0.930000 exact (bad
+microwaveabilityfigures, bad probe refused; query before
+configure refused). Status reports the microwaveabilityratio/microwavedtototal or
+empty. Config carries microwaveabilityfigures/result/microwavedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts microwaveability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MicrowaveabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-microwaveability-ratio.ts`, section `microwaveability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
