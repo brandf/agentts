@@ -956,6 +956,10 @@
     "bra98": [
       "apps/agentts/tests/test-bra98.ts"
     ],
+    "braisability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-braisability-ratio.ts"
+    ],
     "branchability-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-branchability-ratio.ts"
@@ -8227,6 +8231,18 @@
     "bra98": [
       "unresolved const path: clog = state/corruption.log",
       "unresolved path segments: state/journals/run-c.journal"
+    ],
+    "braisability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "branchability-ratio": [
       "dynamic read arg: c",
