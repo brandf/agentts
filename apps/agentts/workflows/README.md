@@ -32273,6 +32273,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1148 retrievalability-ratio trap (sequence 2026-12-25cz slice 5)
+
+**What.** `retrievalabilityRatio({name?, op, retrievalabilityfigures?, probe?})`
+durable named configure/query/status, exact Retrievalability ratio for retrievalabilityfigures parameters (retrievable items over total items, with retrieved items over those total items) over configured retrievalabilityfigures (retrievalabilityratio/retrievableitems/totalitems/retrieveditems journaled, retrievalabilityratio exact, bad retrievalabilityfigures refused named) so an agent states a Retrievalability ratio of seventy nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`retrievalability-ratio-configured` / `retrievalability-ratio-queried`
+/ `retrievalability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure retrievalabilityfigures: [790, 1000, 420] journaling
+retrievalabilityratio:0.790000|retrievableitems:790.000000|totalitems:1000.000000|retrieveditems:420.000000
+and retrievedtototal=0.420000; query probe 1 returns retrievalabilityratio 0.790000 exact (bad
+retrievalabilityfigures, bad probe refused; query before
+configure refused). Status reports the retrievalabilityratio/retrievedtototal or
+empty. Config carries retrievalabilityfigures/result/retrievedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts retrievalability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RetrievalabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-retrievalability-ratio.ts`, section `retrievalability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
