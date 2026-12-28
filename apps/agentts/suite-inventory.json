@@ -9997,6 +9997,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "excerptability-ratio",
+   "file": "tests/test-excerptability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "excerptability-ratio trap suite (sequence 2026-12-25ct slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
