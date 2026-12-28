@@ -1549,6 +1549,7 @@ function usage(): never {
   agentts summarizability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (summarizability-ratio trap, sequence 2026-12-25cs slice 2: list a run's journaled summarizability-ratio records — workflows summarizabilityRatio({name?, op, summarizabilityfigures?, probe?}) durable named configure/query/status, exact Summarizability ratio for summarizabilityfigures parameters (summarizable items over total items, with summarized items over those total items) over configured summarizabilityfigures (summarizabilityratio/summarizableitems/totalitems/summarizeditems journaled, summarizabilityratio exact, bad summarizabilityfigures refused named) so an agent states a Summarizability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts digestibility-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (digestibility-ratio trap, sequence 2026-12-25cs slice 3: list a run's journaled digestibility-ratio records — workflows digestibilityRatio({name?, op, digestibilityfigures?, probe?}) durable named configure/query/status, exact Digestibility ratio for digestibilityfigures parameters (digestible items over total items, with digested items over those total items) over configured digestibilityfigures (digestibilityratio/digestibleitems/totalitems/digesteditems journaled, digestibilityratio exact, bad digestibilityfigures refused named) so an agent states a Digestibility ratio of sixty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts tabulability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (tabulability-ratio trap, sequence 2026-12-25cs slice 4: list a run's journaled tabulability-ratio records — workflows tabulabilityRatio({name?, op, tabulabilityfigures?, probe?}) durable named configure/query/status, exact Tabulability ratio for tabulabilityfigures parameters (tabulable items over total items, with tabulated items over those total items) over configured tabulabilityfigures (tabulabilityratio/tabulableitems/totalitems/tabulateditems journaled, tabulabilityratio exact, bad tabulabilityfigures refused named) so an agent states a Tabulability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts listability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (listability-ratio trap, sequence 2026-12-25cs slice 5: list a run's journaled listability-ratio records — workflows listabilityRatio({name?, op, listabilityfigures?, probe?}) durable named configure/query/status, exact Listability ratio for listabilityfigures parameters (listable items over total items, with listed items over those total items) over configured listabilityfigures (listabilityratio/listableitems/totalitems/listeditems journaled, listabilityratio exact, bad listabilityfigures refused named) so an agent states a Listability ratio of ninety five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -52316,6 +52317,54 @@ async function cmdTabulabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Listability ratio list (sequence 2026-12-25cs slice 5):
+ * a run's journaled listability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdListabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`listability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listListabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "listability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no listability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`listability-ratio "${e.name}" ${e.op} ${e.listabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -56635,6 +56684,8 @@ async function main(): Promise<number> {
         return await cmdDigestibilityRatio(args);
       case "tabulability-ratio":
         return await cmdTabulabilityRatio(args);
+      case "listability-ratio":
+        return await cmdListabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
