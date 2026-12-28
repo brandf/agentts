@@ -1524,6 +1524,7 @@ function usage(): never {
   agentts demonstrability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (demonstrability-ratio trap, sequence 2026-12-25co slice 5: list a run's journaled demonstrability-ratio records — workflows demonstrabilityRatio({name?, op, demonstrabilityfigures?, probe?}) durable named configure/query/status, exact Demonstrability ratio for demonstrabilityfigures parameters (demonstrable items over total items, with demonstrated items over those total items) over configured demonstrabilityfigures (demonstrabilityratio/demonstrableitems/totalitems/demonstrateditems journaled, demonstrabilityratio exact, bad demonstrabilityfigures refused named) so an agent states a Demonstrability ratio of seventy two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts falsifiability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (falsifiability-ratio trap, sequence 2026-12-25co slice 6: list a run's journaled falsifiability-ratio records — workflows falsifiabilityRatio({name?, op, falsifiabilityfigures?, probe?}) durable named configure/query/status, exact Falsifiability ratio for falsifiabilityfigures parameters (falsifiable items over total items, with falsified items over those total items) over configured falsifiabilityfigures (falsifiabilityratio/falsifiableitems/totalitems/falsifieditems journaled, falsifiabilityratio exact, bad falsifiabilityfigures refused named) so an agent states a Falsifiability ratio of sixty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts refutability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (refutability-ratio trap, sequence 2026-12-25co slice 7: list a run's journaled refutability-ratio records — workflows refutabilityRatio({name?, op, refutabilityfigures?, probe?}) durable named configure/query/status, exact Refutability ratio for refutabilityfigures parameters (refutable items over total items, with refuted items over those total items) over configured refutabilityfigures (refutabilityratio/refutableitems/totalitems/refuteditems journaled, refutabilityratio exact, bad refutabilityfigures refused named) so an agent states a Refutability ratio of fifty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts reviewability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (reviewability-ratio trap, sequence 2026-12-25cp slice 1: list a run's journaled reviewability-ratio records — workflows reviewabilityRatio({name?, op, reviewabilityfigures?, probe?}) durable named configure/query/status, exact Reviewability ratio for reviewabilityfigures parameters (reviewable items over total items, with reviewed items over those total items) over configured reviewabilityfigures (reviewabilityratio/reviewableitems/totalitems/revieweditems journaled, reviewabilityratio exact, bad reviewabilityfigures refused named) so an agent states a Reviewability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -51091,6 +51092,54 @@ async function cmdRefutabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Reviewability ratio list (sequence 2026-12-25cp slice 1):
+ * a run's journaled reviewability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdReviewabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`reviewability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listReviewabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "reviewability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no reviewability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`reviewability-ratio "${e.name}" ${e.op} ${e.reviewabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -55360,6 +55409,8 @@ async function main(): Promise<number> {
         return await cmdFalsifiabilityRatio(args);
       case "refutability-ratio":
         return await cmdRefutabilityRatio(args);
+      case "reviewability-ratio":
+        return await cmdReviewabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
