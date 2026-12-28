@@ -9628,6 +9628,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "reconciliability-ratio",
+   "file": "tests/test-reconciliability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "reconciliability-ratio trap suite (sequence 2026-12-25cn slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

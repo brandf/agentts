@@ -30173,6 +30173,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1064 reconciliability-ratio trap (sequence 2026-12-25cn slice 5)
+
+**What.** `reconciliabilityRatio({name?, op, reconciliabilityfigures?, probe?})`
+durable named configure/query/status, exact Reconciliability ratio for reconciliabilityfigures parameters (reconcilable items over total items, with reconciled items over those total items) over configured reconciliabilityfigures (reconciliabilityratio/reconcilableitems/totalitems/reconcileditems journaled, reconciliabilityratio exact, bad reconciliabilityfigures refused named) so an agent states a Reconciliability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`reconciliability-ratio-configured` / `reconciliability-ratio-queried`
+/ `reconciliability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure reconciliabilityfigures: [890, 1000, 640] journaling
+reconciliabilityratio:0.890000|reconcilableitems:890.000000|totalitems:1000.000000|reconcileditems:640.000000
+and reconciledtototal=0.640000; query probe 1 returns reconciliabilityratio 0.890000 exact (bad
+reconciliabilityfigures, bad probe refused; query before
+configure refused). Status reports the reconciliabilityratio/reconciledtototal or
+empty. Config carries reconciliabilityfigures/result/reconciledtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts reconciliability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReconciliabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-reconciliability-ratio.ts`, section `reconciliability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

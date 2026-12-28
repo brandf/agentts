@@ -3853,6 +3853,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-reciprocal-rank-fusion.ts"
     ],
+    "reconciliability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-reconciliability-ratio.ts"
+    ],
     "recoverability-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-recoverability-ratio.ts"
@@ -15969,6 +15973,18 @@
       "unresolved path segments: queue.json"
     ],
     "reciprocal-rank-fusion": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "reconciliability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
