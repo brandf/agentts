@@ -32473,6 +32473,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1156 refrigerability-ratio trap (sequence 2026-12-25da slice 6)
+
+**What.** `refrigerabilityRatio({name?, op, refrigerabilityfigures?, probe?})`
+durable named configure/query/status, exact Refrigerability ratio for refrigerabilityfigures parameters (refrigerable items over total items, with refrigerated items over those total items) over configured refrigerabilityfigures (refrigerabilityratio/refrigerableitems/totalitems/refrigerateditems journaled, refrigerabilityratio exact, bad refrigerabilityfigures refused named) so an agent states a Refrigerability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`refrigerability-ratio-configured` / `refrigerability-ratio-queried`
+/ `refrigerability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure refrigerabilityfigures: [730, 1000, 350] journaling
+refrigerabilityratio:0.730000|refrigerableitems:730.000000|totalitems:1000.000000|refrigerateditems:350.000000
+and refrigeratedtototal=0.350000; query probe 1 returns refrigerabilityratio 0.730000 exact (bad
+refrigerabilityfigures, bad probe refused; query before
+configure refused). Status reports the refrigerabilityratio/refrigeratedtototal or
+empty. Config carries refrigerabilityfigures/result/refrigeratedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts refrigerability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RefrigerabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-refrigerability-ratio.ts`, section `refrigerability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
