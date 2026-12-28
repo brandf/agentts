@@ -33548,6 +33548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1199 bottlingability-ratio trap (sequence 2026-12-25dg slice 7)
+
+**What.** `bottlingabilityRatio({name?, op, bottlingabilityfigures?, probe?})`
+durable named configure/query/status, exact Bottlingability ratio for bottlingabilityfigures parameters (bottleable items over total items, with bottled items over those total items) over configured bottlingabilityfigures (bottlingabilityratio/bottleableitems/totalitems/bottleditems journaled, bottlingabilityratio exact, bad bottlingabilityfigures refused named) so an agent states a Bottlingability ratio of ninety one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`bottlingability-ratio-configured` / `bottlingability-ratio-queried`
+/ `bottlingability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure bottlingabilityfigures: [910, 1000, 600] journaling
+bottlingabilityratio:0.910000|bottleableitems:910.000000|totalitems:1000.000000|bottleditems:600.000000
+and bottledtototal=0.600000; query probe 1 returns bottlingabilityratio 0.910000 exact (bad
+bottlingabilityfigures, bad probe refused; query before
+configure refused). Status reports the bottlingabilityratio/bottledtototal or
+empty. Config carries bottlingabilityfigures/result/bottledtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts bottlingability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BottlingabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-bottlingability-ratio.ts`, section `bottlingability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
