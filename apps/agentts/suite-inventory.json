@@ -9529,6 +9529,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "distributability-ratio",
+   "file": "tests/test-distributability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "distributability-ratio trap suite (sequence 2026-12-25cm slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -29898,6 +29898,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1053 distributability-ratio trap (sequence 2026-12-25cm slice 1)
+
+**What.** `distributabilityRatio({name?, op, distributabilityfigures?, probe?})`
+durable named configure/query/status, exact Distributability ratio for distributabilityfigures parameters (distributable items over total items, with distributed items over those total items) over configured distributabilityfigures (distributabilityratio/distributableitems/totalitems/distributeditems journaled, distributabilityratio exact, bad distributabilityfigures refused named) so an agent states a Distributability ratio of seventy six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`distributability-ratio-configured` / `distributability-ratio-queried`
+/ `distributability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure distributabilityfigures: [760, 1000, 480] journaling
+distributabilityratio:0.760000|distributableitems:760.000000|totalitems:1000.000000|distributeditems:480.000000
+and distributedtototal=0.480000; query probe 1 returns distributabilityratio 0.760000 exact (bad
+distributabilityfigures, bad probe refused; query before
+configure refused). Status reports the distributabilityratio/distributedtototal or
+empty. Config carries distributabilityfigures/result/distributedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts distributability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DistributabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-distributability-ratio.ts`, section `distributability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
