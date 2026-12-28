@@ -1090,6 +1090,7 @@ export const WRAPPER_NAMES = new Set([
   "provabilityRatio",
   "demonstrabilityRatio",
   "falsifiabilityRatio",
+  "refutabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2106,6 +2107,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   provabilityRatio: ["ProvabilityRatioSpec", "ProvabilityRatioResult"],
   demonstrabilityRatio: ["DemonstrabilityRatioSpec", "DemonstrabilityRatioResult"],
   falsifiabilityRatio: ["FalsifiabilityRatioSpec", "FalsifiabilityRatioResult"],
+  refutabilityRatio: ["RefutabilityRatioSpec", "RefutabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
