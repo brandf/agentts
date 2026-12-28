@@ -9520,6 +9520,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "allocability-ratio",
+   "file": "tests/test-allocability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "allocability-ratio trap suite (sequence 2026-12-25cl slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
