@@ -10762,6 +10762,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cureability-ratio",
+   "file": "tests/test-cureability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cureability-ratio trap suite (sequence 2026-12-25df slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
