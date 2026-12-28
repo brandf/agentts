@@ -1109,6 +1109,7 @@ export const WRAPPER_NAMES = new Set([
   "reportabilityRatio",
   "dashboardabilityRatio",
   "visualizabilityRatio",
+  "chartabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2144,6 +2145,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   reportabilityRatio: ["ReportabilityRatioSpec", "ReportabilityRatioResult"],
   dashboardabilityRatio: ["DashboardabilityRatioSpec", "DashboardabilityRatioResult"],
   visualizabilityRatio: ["VisualizabilityRatioSpec", "VisualizabilityRatioResult"],
+  chartabilityRatio: ["ChartabilityRatioSpec", "ChartabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
