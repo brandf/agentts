@@ -9988,6 +9988,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "referencability-ratio",
+   "file": "tests/test-referencability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "referencability-ratio trap suite (sequence 2026-12-25ct slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
