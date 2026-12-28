@@ -9961,6 +9961,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "translatability-ratio",
+   "file": "tests/test-translatability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "translatability-ratio trap suite (sequence 2026-12-25cs slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

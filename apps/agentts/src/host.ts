@@ -1104,6 +1104,7 @@ import {
   resolveTabulabilityRatioTrap,
   resolveListabilityRatioTrap,
   resolveNarratabilityRatioTrap,
+  resolveTranslatabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -33321,6 +33322,30 @@ export class Host {
       }));
   }
 
+  /** Queryable translatability-ratio (sequence 2026-12-25cs slice 7):
+   * journaled translatability-ratio-configured, translatability-ratio-queried, translatability-ratio-status records, optionally filtered by name. */
+  listTranslatabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`translatability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`translatability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["translatability-ratio-configured", "translatability-ratio-queried", "translatability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        translatabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -41459,6 +41484,11 @@ export class Host {
         // Narratability ratio trap (sequence 2026-12-25cs slice 6):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveNarratabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "translatabilityRatio": {
+        // Translatability ratio trap (sequence 2026-12-25cs slice 7):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveTranslatabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
