@@ -10069,6 +10069,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "borrowability-ratio",
+   "file": "tests/test-borrowability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "borrowability-ratio trap suite (sequence 2026-12-25cu slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -1130,6 +1130,7 @@ export const WRAPPER_NAMES = new Set([
   "catalogabilityRatio",
   "shelveabilityRatio",
   "lendabilityRatio",
+  "borrowabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2186,6 +2187,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   catalogabilityRatio: ["CatalogabilityRatioSpec", "CatalogabilityRatioResult"],
   shelveabilityRatio: ["ShelveabilityRatioSpec", "ShelveabilityRatioResult"],
   lendabilityRatio: ["LendabilityRatioSpec", "LendabilityRatioResult"],
+  borrowabilityRatio: ["BorrowabilityRatioSpec", "BorrowabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
