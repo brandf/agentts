@@ -10789,6 +10789,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "dehydratability-ratio",
+   "file": "tests/test-dehydratability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "dehydratability-ratio trap suite (sequence 2026-12-25dg slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

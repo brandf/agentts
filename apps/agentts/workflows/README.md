@@ -33398,6 +33398,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1193 dehydratability-ratio trap (sequence 2026-12-25dg slice 1)
+
+**What.** `dehydratabilityRatio({name?, op, dehydratabilityfigures?, probe?})`
+durable named configure/query/status, exact Dehydratability ratio for dehydratabilityfigures parameters (dehydratable items over total items, with dehydrated items over those total items) over configured dehydratabilityfigures (dehydratabilityratio/dehydratableitems/totalitems/dehydrateditems journaled, dehydratabilityratio exact, bad dehydratabilityfigures refused named) so an agent states a Dehydratability ratio of seventy one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`dehydratability-ratio-configured` / `dehydratability-ratio-queried`
+/ `dehydratability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure dehydratabilityfigures: [710, 1000, 380] journaling
+dehydratabilityratio:0.710000|dehydratableitems:710.000000|totalitems:1000.000000|dehydrateditems:380.000000
+and dehydratedtototal=0.380000; query probe 1 returns dehydratabilityratio 0.710000 exact (bad
+dehydratabilityfigures, bad probe refused; query before
+configure refused). Status reports the dehydratabilityratio/dehydratedtototal or
+empty. Config carries dehydratabilityfigures/result/dehydratedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts dehydratability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DehydratabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-dehydratability-ratio.ts`, section `dehydratability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
