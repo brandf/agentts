@@ -2229,6 +2229,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-free-cash-flow-yield.ts"
     ],
+    "freezability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-freezability-ratio.ts"
+    ],
     "friedman-test": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-friedman-test.ts"
@@ -11950,6 +11954,18 @@
       "unresolved path segments: queue.json"
     ],
     "free-cash-flow-yield": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "freezability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

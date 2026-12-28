@@ -10465,6 +10465,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "freezability-ratio",
+   "file": "tests/test-freezability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "freezability-ratio trap suite (sequence 2026-12-25da slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
