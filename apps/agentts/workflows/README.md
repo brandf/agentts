@@ -33023,6 +33023,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1178 sauteability-ratio trap (sequence 2026-12-25dd slice 7)
+
+**What.** `sauteabilityRatio({name?, op, sauteabilityfigures?, probe?})`
+durable named configure/query/status, exact Sauteability ratio for sauteabilityfigures parameters (sauteable items over total items, with sauteed items over those total items) over configured sauteabilityfigures (sauteabilityratio/sauteableitems/totalitems/sauteeditems journaled, sauteabilityratio exact, bad sauteabilityfigures refused named) so an agent states a Sauteability ratio of eighty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sauteability-ratio-configured` / `sauteability-ratio-queried`
+/ `sauteability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure sauteabilityfigures: [800, 1000, 450] journaling
+sauteabilityratio:0.800000|sauteableitems:800.000000|totalitems:1000.000000|sauteeditems:450.000000
+and sauteedtototal=0.450000; query probe 1 returns sauteabilityratio 0.800000 exact (bad
+sauteabilityfigures, bad probe refused; query before
+configure refused). Status reports the sauteabilityratio/sauteedtototal or
+empty. Config carries sauteabilityfigures/result/sauteedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sauteability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SauteabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sauteability-ratio.ts`, section `sauteability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
