@@ -32823,6 +32823,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1170 fryability-ratio trap (sequence 2026-12-25dc slice 6)
+
+**What.** `fryabilityRatio({name?, op, fryabilityfigures?, probe?})`
+durable named configure/query/status, exact Fryability ratio for fryabilityfigures parameters (fryable items over total items, with fried items over those total items) over configured fryabilityfigures (fryabilityratio/fryableitems/totalitems/frieditems journaled, fryabilityratio exact, bad fryabilityfigures refused named) so an agent states a Fryability ratio of eighty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`fryability-ratio-configured` / `fryability-ratio-queried`
+/ `fryability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure fryabilityfigures: [820, 1000, 440] journaling
+fryabilityratio:0.820000|fryableitems:820.000000|totalitems:1000.000000|frieditems:440.000000
+and friedtototal=0.440000; query probe 1 returns fryabilityratio 0.820000 exact (bad
+fryabilityfigures, bad probe refused; query before
+configure refused). Status reports the fryabilityratio/friedtototal or
+empty. Config carries fryabilityfigures/result/friedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts fryability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FryabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-fryability-ratio.ts`, section `fryability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
