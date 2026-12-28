@@ -29973,6 +29973,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1056 capitalizability-ratio trap (sequence 2026-12-25cm slice 4)
+
+**What.** `capitalizabilityRatio({name?, op, capitalizabilityfigures?, probe?})`
+durable named configure/query/status, exact Capitalizability ratio for capitalizabilityfigures parameters (capitalizable items over total items, with capitalized items over those total items) over configured capitalizabilityfigures (capitalizabilityratio/capitalizableitems/totalitems/capitalizeditems journaled, capitalizabilityratio exact, bad capitalizabilityfigures refused named) so an agent states a Capitalizability ratio of fifty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`capitalizability-ratio-configured` / `capitalizability-ratio-queried`
+/ `capitalizability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure capitalizabilityfigures: [590, 1000, 310] journaling
+capitalizabilityratio:0.590000|capitalizableitems:590.000000|totalitems:1000.000000|capitalizeditems:310.000000
+and capitalizedtototal=0.310000; query probe 1 returns capitalizabilityratio 0.590000 exact (bad
+capitalizabilityfigures, bad probe refused; query before
+configure refused). Status reports the capitalizabilityratio/capitalizedtototal or
+empty. Config carries capitalizabilityfigures/result/capitalizedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts capitalizability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CapitalizabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-capitalizability-ratio.ts`, section `capitalizability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
