@@ -10627,6 +10627,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "stewability-ratio",
+   "file": "tests/test-stewability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "stewability-ratio trap suite (sequence 2026-12-25dd slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
