@@ -1615,6 +1615,7 @@ function usage(): never {
   agentts defrostability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (defrostability-ratio trap, sequence 2026-12-25db slice 5: list a run's journaled defrostability-ratio records — workflows defrostabilityRatio({name?, op, defrostabilityfigures?, probe?}) durable named configure/query/status, exact Defrostability ratio for defrostabilityfigures parameters (defrostable items over total items, with defrosted items over those total items) over configured defrostabilityfigures (defrostabilityratio/defrostableitems/totalitems/defrosteditems journaled, defrostabilityratio exact, bad defrostabilityfigures refused named) so an agent states a Defrostability ratio of fifty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts meltability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (meltability-ratio trap, sequence 2026-12-25db slice 6: list a run's journaled meltability-ratio records — workflows meltabilityRatio({name?, op, meltabilityfigures?, probe?}) durable named configure/query/status, exact Meltability ratio for meltabilityfigures parameters (meltable items over total items, with melted items over those total items) over configured meltabilityfigures (meltabilityratio/meltableitems/totalitems/melteditems journaled, meltabilityratio exact, bad meltabilityfigures refused named) so an agent states a Meltability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts boilability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (boilability-ratio trap, sequence 2026-12-25db slice 7: list a run's journaled boilability-ratio records — workflows boilabilityRatio({name?, op, boilabilityfigures?, probe?}) durable named configure/query/status, exact Boilability ratio for boilabilityfigures parameters (boilable items over total items, with boiled items over those total items) over configured boilabilityfigures (boilabilityratio/boilableitems/totalitems/boileditems journaled, boilabilityratio exact, bad boilabilityfigures refused named) so an agent states a Boilability ratio of seventy two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts steamability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (steamability-ratio trap, sequence 2026-12-25dc slice 1: list a run's journaled steamability-ratio records — workflows steamabilityRatio({name?, op, steamabilityfigures?, probe?}) durable named configure/query/status, exact Steamability ratio for steamabilityfigures parameters (steamable items over total items, with steamed items over those total items) over configured steamabilityfigures (steamabilityratio/steamableitems/totalitems/steameditems journaled, steamabilityratio exact, bad steamabilityfigures refused named) so an agent states a Steamability ratio of seventy eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -55550,6 +55551,54 @@ async function cmdBoilabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Steamability ratio list (sequence 2026-12-25dc slice 1):
+ * a run's journaled steamability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdSteamabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`steamability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSteamabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "steamability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no steamability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`steamability-ratio "${e.name}" ${e.op} ${e.steamabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -60001,6 +60050,8 @@ async function main(): Promise<number> {
         return await cmdMeltabilityRatio(args);
       case "boilability-ratio":
         return await cmdBoilabilityRatio(args);
+      case "steamability-ratio":
+        return await cmdSteamabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

@@ -32698,6 +32698,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1165 steamability-ratio trap (sequence 2026-12-25dc slice 1)
+
+**What.** `steamabilityRatio({name?, op, steamabilityfigures?, probe?})`
+durable named configure/query/status, exact Steamability ratio for steamabilityfigures parameters (steamable items over total items, with steamed items over those total items) over configured steamabilityfigures (steamabilityratio/steamableitems/totalitems/steameditems journaled, steamabilityratio exact, bad steamabilityfigures refused named) so an agent states a Steamability ratio of seventy eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`steamability-ratio-configured` / `steamability-ratio-queried`
+/ `steamability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure steamabilityfigures: [780, 1000, 420] journaling
+steamabilityratio:0.780000|steamableitems:780.000000|totalitems:1000.000000|steameditems:420.000000
+and steamedtototal=0.420000; query probe 1 returns steamabilityratio 0.780000 exact (bad
+steamabilityfigures, bad probe refused; query before
+configure refused). Status reports the steamabilityratio/steamedtototal or
+empty. Config carries steamabilityfigures/result/steamedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts steamability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SteamabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-steamability-ratio.ts`, section `steamability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
