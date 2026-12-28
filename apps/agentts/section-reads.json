@@ -1714,6 +1714,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-digestibility-ratio.ts"
     ],
+    "digitizability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-digitizability-ratio.ts"
+    ],
     "dijkstra": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-dijkstra.ts"
@@ -10301,6 +10305,18 @@
       "unresolved path segments: queue.json"
     ],
     "digestibility-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "digitizability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
