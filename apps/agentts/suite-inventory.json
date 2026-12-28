@@ -10132,6 +10132,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "fineability-ratio",
+   "file": "tests/test-fineability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "fineability-ratio trap suite (sequence 2026-12-25cv slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

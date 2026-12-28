@@ -1137,6 +1137,7 @@ export const WRAPPER_NAMES = new Set([
   "waitlistabilityRatio",
   "checkinabilityRatio",
   "checkoutabilityRatio",
+  "fineabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2200,6 +2201,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   waitlistabilityRatio: ["WaitlistabilityRatioSpec", "WaitlistabilityRatioResult"],
   checkinabilityRatio: ["CheckinabilityRatioSpec", "CheckinabilityRatioResult"],
   checkoutabilityRatio: ["CheckoutabilityRatioSpec", "CheckoutabilityRatioResult"],
+  fineabilityRatio: ["FineabilityRatioSpec", "FineabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

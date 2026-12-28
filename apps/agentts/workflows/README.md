@@ -31573,6 +31573,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1120 fineability-ratio trap (sequence 2026-12-25cv slice 5)
+
+**What.** `fineabilityRatio({name?, op, fineabilityfigures?, probe?})`
+durable named configure/query/status, exact Fineability ratio for fineabilityfigures parameters (fineable items over total items, with fined items over those total items) over configured fineabilityfigures (fineabilityratio/fineableitems/totalitems/fineditems journaled, fineabilityratio exact, bad fineabilityfigures refused named) so an agent states a Fineability ratio of sixty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`fineability-ratio-configured` / `fineability-ratio-queried`
+/ `fineability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure fineabilityfigures: [640, 1000, 310] journaling
+fineabilityratio:0.640000|fineableitems:640.000000|totalitems:1000.000000|fineditems:310.000000
+and finedtototal=0.310000; query probe 1 returns fineabilityratio 0.640000 exact (bad
+fineabilityfigures, bad probe refused; query before
+configure refused). Status reports the fineabilityratio/finedtototal or
+empty. Config carries fineabilityfigures/result/finedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts fineability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FineabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-fineability-ratio.ts`, section `fineability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
