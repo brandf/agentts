@@ -1515,6 +1515,7 @@ function usage(): never {
   agentts assessability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (assessability-ratio trap, sequence 2026-12-25cn slice 3: list a run's journaled assessability-ratio records — workflows assessabilityRatio({name?, op, assessabilityfigures?, probe?}) durable named configure/query/status, exact Assessability ratio for assessabilityfigures parameters (assessable items over total items, with assessed items over those total items) over configured assessabilityfigures (assessabilityratio/assessableitems/totalitems/assesseditems journaled, assessabilityratio exact, bad assessabilityfigures refused named) so an agent states a Assessability ratio of sixty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts appraisability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (appraisability-ratio trap, sequence 2026-12-25cn slice 4: list a run's journaled appraisability-ratio records — workflows appraisabilityRatio({name?, op, appraisabilityfigures?, probe?}) durable named configure/query/status, exact Appraisability ratio for appraisabilityfigures parameters (appraisable items over total items, with appraised items over those total items) over configured appraisabilityfigures (appraisabilityratio/appraisableitems/totalitems/appraiseditems journaled, appraisabilityratio exact, bad appraisabilityfigures refused named) so an agent states a Appraisability ratio of fifty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts reconciliability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (reconciliability-ratio trap, sequence 2026-12-25cn slice 5: list a run's journaled reconciliability-ratio records — workflows reconciliabilityRatio({name?, op, reconciliabilityfigures?, probe?}) durable named configure/query/status, exact Reconciliability ratio for reconciliabilityfigures parameters (reconcilable items over total items, with reconciled items over those total items) over configured reconciliabilityfigures (reconciliabilityratio/reconcilableitems/totalitems/reconcileditems journaled, reconciliabilityratio exact, bad reconciliabilityfigures refused named) so an agent states a Reconciliability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts matchability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (matchability-ratio trap, sequence 2026-12-25cn slice 6: list a run's journaled matchability-ratio records — workflows matchabilityRatio({name?, op, matchabilityfigures?, probe?}) durable named configure/query/status, exact Matchability ratio for matchabilityfigures parameters (matchable items over total items, with matched items over those total items) over configured matchabilityfigures (matchabilityratio/matchableitems/totalitems/matcheditems journaled, matchabilityratio exact, bad matchabilityfigures refused named) so an agent states a Matchability ratio of seventy seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -50650,6 +50651,54 @@ async function cmdReconciliabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Matchability ratio list (sequence 2026-12-25cn slice 6):
+ * a run's journaled matchability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdMatchabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`matchability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listMatchabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "matchability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no matchability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`matchability-ratio "${e.name}" ${e.op} ${e.matchabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -54901,6 +54950,8 @@ async function main(): Promise<number> {
         return await cmdAppraisabilityRatio(args);
       case "reconciliability-ratio":
         return await cmdReconciliabilityRatio(args);
+      case "matchability-ratio":
+        return await cmdMatchabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
