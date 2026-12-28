@@ -33373,6 +33373,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1192 pickleability-ratio trap (sequence 2026-12-25df slice 7)
+
+**What.** `pickleabilityRatio({name?, op, pickleabilityfigures?, probe?})`
+durable named configure/query/status, exact Pickleability ratio for pickleabilityfigures parameters (pickleable items over total items, with pickled items over those total items) over configured pickleabilityfigures (pickleabilityratio/pickleableitems/totalitems/pickleditems journaled, pickleabilityratio exact, bad pickleabilityfigures refused named) so an agent states a Pickleability ratio of eighty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`pickleability-ratio-configured` / `pickleability-ratio-queried`
+/ `pickleability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure pickleabilityfigures: [860, 1000, 510] journaling
+pickleabilityratio:0.860000|pickleableitems:860.000000|totalitems:1000.000000|pickleditems:510.000000
+and pickledtototal=0.510000; query probe 1 returns pickleabilityratio 0.860000 exact (bad
+pickleabilityfigures, bad probe refused; query before
+configure refused). Status reports the pickleabilityratio/pickledtototal or
+empty. Config carries pickleabilityfigures/result/pickledtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts pickleability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PickleabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pickleability-ratio.ts`, section `pickleability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

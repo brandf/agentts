@@ -10780,6 +10780,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "pickleability-ratio",
+   "file": "tests/test-pickleability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "pickleability-ratio trap suite (sequence 2026-12-25df slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
