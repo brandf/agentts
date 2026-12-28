@@ -9952,6 +9952,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "narratability-ratio",
+   "file": "tests/test-narratability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "narratability-ratio trap suite (sequence 2026-12-25cs slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
