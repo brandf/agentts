@@ -1093,6 +1093,7 @@ export const WRAPPER_NAMES = new Set([
   "refutabilityRatio",
   "reviewabilityRatio",
   "scrutinizabilityRatio",
+  "examinabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2112,6 +2113,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   refutabilityRatio: ["RefutabilityRatioSpec", "RefutabilityRatioResult"],
   reviewabilityRatio: ["ReviewabilityRatioSpec", "ReviewabilityRatioResult"],
   scrutinizabilityRatio: ["ScrutinizabilityRatioSpec", "ScrutinizabilityRatioResult"],
+  examinabilityRatio: ["ExaminabilityRatioSpec", "ExaminabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
