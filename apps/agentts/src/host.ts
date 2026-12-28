@@ -1131,6 +1131,7 @@ import {
   resolveCirculationabilityRatioTrap,
   resolvePreservationabilityRatioTrap,
   resolveDigitizabilityRatioTrap,
+  resolveMicrofilmabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -33996,6 +33997,30 @@ export class Host {
       }));
   }
 
+  /** Queryable microfilmability-ratio (sequence 2026-12-25cw slice 6):
+   * journaled microfilmability-ratio-configured, microfilmability-ratio-queried, microfilmability-ratio-status records, optionally filtered by name. */
+  listMicrofilmabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`microfilmability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`microfilmability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["microfilmability-ratio-configured", "microfilmability-ratio-queried", "microfilmability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        microfilmabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -42269,6 +42294,11 @@ export class Host {
         // Digitizability ratio trap (sequence 2026-12-25cw slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveDigitizabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "microfilmabilityRatio": {
+        // Microfilmability ratio trap (sequence 2026-12-25cw slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveMicrofilmabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
