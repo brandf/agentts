@@ -10348,6 +10348,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "quarantinability-ratio",
+   "file": "tests/test-quarantinability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "quarantinability-ratio trap suite (sequence 2026-12-25cz slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

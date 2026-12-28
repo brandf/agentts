@@ -32173,6 +32173,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1144 quarantinability-ratio trap (sequence 2026-12-25cz slice 1)
+
+**What.** `quarantinabilityRatio({name?, op, quarantinabilityfigures?, probe?})`
+durable named configure/query/status, exact Quarantinability ratio for quarantinabilityfigures parameters (quarantinable items over total items, with quarantined items over those total items) over configured quarantinabilityfigures (quarantinabilityratio/quarantinableitems/totalitems/quarantineditems journaled, quarantinabilityratio exact, bad quarantinabilityfigures refused named) so an agent states a Quarantinability ratio of seventy one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`quarantinability-ratio-configured` / `quarantinability-ratio-queried`
+/ `quarantinability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure quarantinabilityfigures: [710, 1000, 330] journaling
+quarantinabilityratio:0.710000|quarantinableitems:710.000000|totalitems:1000.000000|quarantineditems:330.000000
+and quarantinedtototal=0.330000; query probe 1 returns quarantinabilityratio 0.710000 exact (bad
+quarantinabilityfigures, bad probe refused; query before
+configure refused). Status reports the quarantinabilityratio/quarantinedtototal or
+empty. Config carries quarantinabilityfigures/result/quarantinedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts quarantinability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `QuarantinabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-quarantinability-ratio.ts`, section `quarantinability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
