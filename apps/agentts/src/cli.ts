@@ -1611,6 +1611,7 @@ function usage(): never {
   agentts thawability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (thawability-ratio trap, sequence 2026-12-25db slice 1: list a run's journaled thawability-ratio records — workflows thawabilityRatio({name?, op, thawabilityfigures?, probe?}) durable named configure/query/status, exact Thawability ratio for thawabilityfigures parameters (thawable items over total items, with thawed items over those total items) over configured thawabilityfigures (thawabilityratio/thawableitems/totalitems/thaweditems journaled, thawabilityratio exact, bad thawabilityfigures refused named) so an agent states a Thawability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts coolability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (coolability-ratio trap, sequence 2026-12-25db slice 2: list a run's journaled coolability-ratio records — workflows coolabilityRatio({name?, op, coolabilityfigures?, probe?}) durable named configure/query/status, exact Coolability ratio for coolabilityfigures parameters (coolable items over total items, with cooled items over those total items) over configured coolabilityfigures (coolabilityratio/coolableitems/totalitems/cooleditems journaled, coolabilityratio exact, bad coolabilityfigures refused named) so an agent states a Coolability ratio of eighty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts warmability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (warmability-ratio trap, sequence 2026-12-25db slice 3: list a run's journaled warmability-ratio records — workflows warmabilityRatio({name?, op, warmabilityfigures?, probe?}) durable named configure/query/status, exact Warmability ratio for warmabilityfigures parameters (warmable items over total items, with warmed items over those total items) over configured warmabilityfigures (warmabilityratio/warmableitems/totalitems/warmeditems journaled, warmabilityratio exact, bad warmabilityfigures refused named) so an agent states a Warmability ratio of seventy five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts chillability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (chillability-ratio trap, sequence 2026-12-25db slice 4: list a run's journaled chillability-ratio records — workflows chillabilityRatio({name?, op, chillabilityfigures?, probe?}) durable named configure/query/status, exact Chillability ratio for chillabilityfigures parameters (chillable items over total items, with chilled items over those total items) over configured chillabilityfigures (chillabilityratio/chillableitems/totalitems/chilleditems journaled, chillabilityratio exact, bad chillabilityfigures refused named) so an agent states a Chillability ratio of sixty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -55354,6 +55355,54 @@ async function cmdWarmabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Chillability ratio list (sequence 2026-12-25db slice 4):
+ * a run's journaled chillability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdChillabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`chillability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listChillabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "chillability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no chillability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`chillability-ratio "${e.name}" ${e.op} ${e.chillabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -59797,6 +59846,8 @@ async function main(): Promise<number> {
         return await cmdCoolabilityRatio(args);
       case "warmability-ratio":
         return await cmdWarmabilityRatio(args);
+      case "chillability-ratio":
+        return await cmdChillabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
