@@ -32298,6 +32298,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1149 transportability-ratio trap (sequence 2026-12-25cz slice 6)
+
+**What.** `transportabilityRatio({name?, op, transportabilityfigures?, probe?})`
+durable named configure/query/status, exact Transportability ratio for transportabilityfigures parameters (transportable items over total items, with transported items over those total items) over configured transportabilityfigures (transportabilityratio/transportableitems/totalitems/transporteditems journaled, transportabilityratio exact, bad transportabilityfigures refused named) so an agent states a Transportability ratio of eighty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`transportability-ratio-configured` / `transportability-ratio-queried`
+/ `transportability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure transportabilityfigures: [850, 1000, 490] journaling
+transportabilityratio:0.850000|transportableitems:850.000000|totalitems:1000.000000|transporteditems:490.000000
+and transportedtototal=0.490000; query probe 1 returns transportabilityratio 0.850000 exact (bad
+transportabilityfigures, bad probe refused; query before
+configure refused). Status reports the transportabilityratio/transportedtototal or
+empty. Config carries transportabilityfigures/result/transportedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts transportability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TransportabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-transportability-ratio.ts`, section `transportability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
