@@ -10015,6 +10015,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "glossability-ratio",
+   "file": "tests/test-glossability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "glossability-ratio trap suite (sequence 2026-12-25ct slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
