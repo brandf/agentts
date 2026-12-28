@@ -9565,6 +9565,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "amortizability-ratio",
+   "file": "tests/test-amortizability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "amortizability-ratio trap suite (sequence 2026-12-25cm slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
