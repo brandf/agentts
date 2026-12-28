@@ -30698,6 +30698,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1085 tunability-ratio trap (sequence 2026-12-25cq slice 5)
+
+**What.** `tunabilityRatio({name?, op, tunabilityfigures?, probe?})`
+durable named configure/query/status, exact Tunability ratio for tunabilityfigures parameters (tunable items over total items, with tuned items over those total items) over configured tunabilityfigures (tunabilityratio/tunableitems/totalitems/tuneditems journaled, tunabilityratio exact, bad tunabilityfigures refused named) so an agent states a Tunability ratio of seventy two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`tunability-ratio-configured` / `tunability-ratio-queried`
+/ `tunability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure tunabilityfigures: [720, 1000, 450] journaling
+tunabilityratio:0.720000|tunableitems:720.000000|totalitems:1000.000000|tuneditems:450.000000
+and tunedtototal=0.450000; query probe 1 returns tunabilityratio 0.720000 exact (bad
+tunabilityfigures, bad probe refused; query before
+configure refused). Status reports the tunabilityratio/tunedtototal or
+empty. Config carries tunabilityfigures/result/tunedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts tunability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TunabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-tunability-ratio.ts`, section `tunability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

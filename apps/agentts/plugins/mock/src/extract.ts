@@ -1102,6 +1102,7 @@ export const WRAPPER_NAMES = new Set([
   "estimabilityRatio",
   "forecastabilityRatio",
   "scorabilityRatio",
+  "tunabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2130,6 +2131,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   estimabilityRatio: ["EstimabilityRatioSpec", "EstimabilityRatioResult"],
   forecastabilityRatio: ["ForecastabilityRatioSpec", "ForecastabilityRatioResult"],
   scorabilityRatio: ["ScorabilityRatioSpec", "ScorabilityRatioResult"],
+  tunabilityRatio: ["TunabilityRatioSpec", "TunabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

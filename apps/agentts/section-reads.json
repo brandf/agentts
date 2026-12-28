@@ -4857,6 +4857,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-tsallis-entropy.ts"
     ],
+    "tunability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-tunability-ratio.ts"
+    ],
     "tversky-index": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-tversky-index.ts"
@@ -19047,6 +19051,18 @@
       "unresolved path segments: queue.json"
     ],
     "tsallis-entropy": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "tunability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
