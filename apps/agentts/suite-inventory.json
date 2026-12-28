@@ -10726,6 +10726,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "slowcookability-ratio",
+   "file": "tests/test-slowcookability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "slowcookability-ratio trap suite (sequence 2026-12-25df slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
