@@ -31373,6 +31373,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1112 lendability-ratio trap (sequence 2026-12-25cu slice 4)
+
+**What.** `lendabilityRatio({name?, op, lendabilityfigures?, probe?})`
+durable named configure/query/status, exact Lendability ratio for lendabilityfigures parameters (lendable items over total items, with lent items over those total items) over configured lendabilityfigures (lendabilityratio/lendableitems/totalitems/lentitems journaled, lendabilityratio exact, bad lendabilityfigures refused named) so an agent states a Lendability ratio of sixty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`lendability-ratio-configured` / `lendability-ratio-queried`
+/ `lendability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure lendabilityfigures: [610, 1000, 280] journaling
+lendabilityratio:0.610000|lendableitems:610.000000|totalitems:1000.000000|lentitems:280.000000
+and lenttototal=0.280000; query probe 1 returns lendabilityratio 0.610000 exact (bad
+lendabilityfigures, bad probe refused; query before
+configure refused). Status reports the lendabilityratio/lenttototal or
+empty. Config carries lendabilityfigures/result/lenttototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts lendability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LendabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-lendability-ratio.ts`, section `lendability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
