@@ -10429,6 +10429,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "palletizability-ratio",
+   "file": "tests/test-palletizability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "palletizability-ratio trap suite (sequence 2026-12-25da slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

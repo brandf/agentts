@@ -32398,6 +32398,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1153 palletizability-ratio trap (sequence 2026-12-25da slice 3)
+
+**What.** `palletizabilityRatio({name?, op, palletizabilityfigures?, probe?})`
+durable named configure/query/status, exact Palletizability ratio for palletizabilityfigures parameters (palletizable items over total items, with palletized items over those total items) over configured palletizabilityfigures (palletizabilityratio/palletizableitems/totalitems/palletizeditems journaled, palletizabilityratio exact, bad palletizabilityfigures refused named) so an agent states a Palletizability ratio of sixty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`palletizability-ratio-configured` / `palletizability-ratio-queried`
+/ `palletizability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure palletizabilityfigures: [680, 1000, 300] journaling
+palletizabilityratio:0.680000|palletizableitems:680.000000|totalitems:1000.000000|palletizeditems:300.000000
+and palletizedtototal=0.300000; query probe 1 returns palletizabilityratio 0.680000 exact (bad
+palletizabilityfigures, bad probe refused; query before
+configure refused). Status reports the palletizabilityratio/palletizedtototal or
+empty. Config carries palletizabilityfigures/result/palletizedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts palletizability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PalletizabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-palletizability-ratio.ts`, section `palletizability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
