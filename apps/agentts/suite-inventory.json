@@ -9808,6 +9808,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "scorability-ratio",
+   "file": "tests/test-scorability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "scorability-ratio trap suite (sequence 2026-12-25cq slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
