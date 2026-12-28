@@ -4519,6 +4519,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-sharpe-ratio.ts"
     ],
+    "shelveability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-shelveability-ratio.ts"
+    ],
     "showability-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-showability-ratio.ts"
@@ -18128,6 +18132,18 @@
       "unresolved path segments: queue.json"
     ],
     "sharpe-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "shelveability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

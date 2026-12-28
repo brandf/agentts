@@ -10051,6 +10051,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "shelveability-ratio",
+   "file": "tests/test-shelveability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "shelveability-ratio trap suite (sequence 2026-12-25cu slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
