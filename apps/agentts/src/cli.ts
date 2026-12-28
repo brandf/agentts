@@ -1519,6 +1519,7 @@ function usage(): never {
   agentts validatability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (validatability-ratio trap, sequence 2026-12-25cn slice 7: list a run's journaled validatability-ratio records — workflows validatabilityRatio({name?, op, validatabilityfigures?, probe?}) durable named configure/query/status, exact Validatability ratio for validatabilityfigures parameters (validatable items over total items, with validated items over those total items) over configured validatabilityfigures (validatabilityratio/validatableitems/totalitems/validateditems journaled, validatabilityratio exact, bad validatabilityfigures refused named) so an agent states a Validatability ratio of ninety two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts confirmability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (confirmability-ratio trap, sequence 2026-12-25co slice 1: list a run's journaled confirmability-ratio records — workflows confirmabilityRatio({name?, op, confirmabilityfigures?, probe?}) durable named configure/query/status, exact Confirmability ratio for confirmabilityfigures parameters (confirmable items over total items, with confirmed items over those total items) over configured confirmabilityfigures (confirmabilityratio/confirmableitems/totalitems/confirmeditems journaled, confirmabilityratio exact, bad confirmabilityfigures refused named) so an agent states a Confirmability ratio of eighty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts corroborability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (corroborability-ratio trap, sequence 2026-12-25co slice 2: list a run's journaled corroborability-ratio records — workflows corroborabilityRatio({name?, op, corroborabilityfigures?, probe?}) durable named configure/query/status, exact Corroborability ratio for corroborabilityfigures parameters (corroborable items over total items, with corroborated items over those total items) over configured corroborabilityfigures (corroborabilityratio/corroborableitems/totalitems/corroborateditems journaled, corroborabilityratio exact, bad corroborabilityfigures refused named) so an agent states a Corroborability ratio of seventy six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts substantiability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (substantiability-ratio trap, sequence 2026-12-25co slice 3: list a run's journaled substantiability-ratio records — workflows substantiabilityRatio({name?, op, substantiabilityfigures?, probe?}) durable named configure/query/status, exact Substantiability ratio for substantiabilityfigures parameters (substantiable items over total items, with substantiated items over those total items) over configured substantiabilityfigures (substantiabilityratio/substantiableitems/totalitems/substantiateditems journaled, substantiabilityratio exact, bad substantiabilityfigures refused named) so an agent states a Substantiability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -50846,6 +50847,54 @@ async function cmdCorroborabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Substantiability ratio list (sequence 2026-12-25co slice 3):
+ * a run's journaled substantiability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdSubstantiabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`substantiability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSubstantiabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "substantiability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no substantiability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`substantiability-ratio "${e.name}" ${e.op} ${e.substantiabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -55105,6 +55154,8 @@ async function main(): Promise<number> {
         return await cmdConfirmabilityRatio(args);
       case "corroborability-ratio":
         return await cmdCorroborabilityRatio(args);
+      case "substantiability-ratio":
+        return await cmdSubstantiabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
