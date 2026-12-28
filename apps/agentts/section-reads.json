@@ -298,6 +298,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-backupability-ratio.ts"
     ],
+    "bakeability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-bakeability-ratio.ts"
+    ],
     "balanced-accuracy": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-balanced-accuracy.ts"
@@ -6357,6 +6361,18 @@
       "unresolved path segments: queue.json"
     ],
     "backupability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "bakeability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
