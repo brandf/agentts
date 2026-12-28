@@ -31273,6 +31273,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1108 crossreferencability-ratio trap (sequence 2026-12-25ct slice 7)
+
+**What.** `crossreferencabilityRatio({name?, op, crossreferencabilityfigures?, probe?})`
+durable named configure/query/status, exact Crossreferencability ratio for crossreferencabilityfigures parameters (crossreferencable items over total items, with crossreferenced items over those total items) over configured crossreferencabilityfigures (crossreferencabilityratio/crossreferencableitems/totalitems/crossreferenceditems journaled, crossreferencabilityratio exact, bad crossreferencabilityfigures refused named) so an agent states a Crossreferencability ratio of fifty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`crossreferencability-ratio-configured` / `crossreferencability-ratio-queried`
+/ `crossreferencability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure crossreferencabilityfigures: [580, 1000, 260] journaling
+crossreferencabilityratio:0.580000|crossreferencableitems:580.000000|totalitems:1000.000000|crossreferenceditems:260.000000
+and crossreferencedtototal=0.260000; query probe 1 returns crossreferencabilityratio 0.580000 exact (bad
+crossreferencabilityfigures, bad probe refused; query before
+configure refused). Status reports the crossreferencabilityratio/crossreferencedtototal or
+empty. Config carries crossreferencabilityfigures/result/crossreferencedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts crossreferencability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CrossreferencabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-crossreferencability-ratio.ts`, section `crossreferencability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

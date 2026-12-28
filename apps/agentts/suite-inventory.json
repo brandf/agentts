@@ -10024,6 +10024,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "crossreferencability-ratio",
+   "file": "tests/test-crossreferencability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "crossreferencability-ratio trap suite (sequence 2026-12-25ct slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
