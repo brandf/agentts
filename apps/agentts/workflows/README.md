@@ -32623,6 +32623,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1162 defrostability-ratio trap (sequence 2026-12-25db slice 5)
+
+**What.** `defrostabilityRatio({name?, op, defrostabilityfigures?, probe?})`
+durable named configure/query/status, exact Defrostability ratio for defrostabilityfigures parameters (defrostable items over total items, with defrosted items over those total items) over configured defrostabilityfigures (defrostabilityratio/defrostableitems/totalitems/defrosteditems journaled, defrostabilityratio exact, bad defrostabilityfigures refused named) so an agent states a Defrostability ratio of fifty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`defrostability-ratio-configured` / `defrostability-ratio-queried`
+/ `defrostability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure defrostabilityfigures: [580, 1000, 220] journaling
+defrostabilityratio:0.580000|defrostableitems:580.000000|totalitems:1000.000000|defrosteditems:220.000000
+and defrostedtototal=0.220000; query probe 1 returns defrostabilityratio 0.580000 exact (bad
+defrostabilityfigures, bad probe refused; query before
+configure refused). Status reports the defrostabilityratio/defrostedtototal or
+empty. Config carries defrostabilityfigures/result/defrostedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts defrostability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DefrostabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-defrostability-ratio.ts`, section `defrostability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
