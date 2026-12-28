@@ -4617,6 +4617,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-scalability-ratio.ts"
     ],
+    "scaldability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-scaldability-ratio.ts"
+    ],
     "schedulability-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-schedulability-ratio.ts"
@@ -18691,6 +18695,18 @@
       "unresolved path segments: queue.json"
     ],
     "scalability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "scaldability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
