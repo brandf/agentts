@@ -30048,6 +30048,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1059 expensability-ratio trap (sequence 2026-12-25cm slice 7)
+
+**What.** `expensabilityRatio({name?, op, expensabilityfigures?, probe?})`
+durable named configure/query/status, exact Expensability ratio for expensabilityfigures parameters (expensable items over total items, with expensed items over those total items) over configured expensabilityfigures (expensabilityratio/expensableitems/totalitems/expenseditems journaled, expensabilityratio exact, bad expensabilityfigures refused named) so an agent states a Expensability ratio of sixty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`expensability-ratio-configured` / `expensability-ratio-queried`
+/ `expensability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure expensabilityfigures: [640, 1000, 370] journaling
+expensabilityratio:0.640000|expensableitems:640.000000|totalitems:1000.000000|expenseditems:370.000000
+and expensedtototal=0.370000; query probe 1 returns expensabilityratio 0.640000 exact (bad
+expensabilityfigures, bad probe refused; query before
+configure refused). Status reports the expensabilityratio/expensedtototal or
+empty. Config carries expensabilityfigures/result/expensedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts expensability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ExpensabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-expensability-ratio.ts`, section `expensability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

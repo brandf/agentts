@@ -9583,6 +9583,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "expensability-ratio",
+   "file": "tests/test-expensability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "expensability-ratio trap suite (sequence 2026-12-25cm slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
