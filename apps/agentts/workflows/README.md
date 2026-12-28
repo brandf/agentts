@@ -31473,6 +31473,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1116 holdability-ratio trap (sequence 2026-12-25cv slice 1)
+
+**What.** `holdabilityRatio({name?, op, holdabilityfigures?, probe?})`
+durable named configure/query/status, exact Holdability ratio for holdabilityfigures parameters (holdable items over total items, with held items over those total items) over configured holdabilityfigures (holdabilityratio/holdableitems/totalitems/helditems journaled, holdabilityratio exact, bad holdabilityfigures refused named) so an agent states a Holdability ratio of seventy two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`holdability-ratio-configured` / `holdability-ratio-queried`
+/ `holdability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure holdabilityfigures: [720, 1000, 410] journaling
+holdabilityratio:0.720000|holdableitems:720.000000|totalitems:1000.000000|helditems:410.000000
+and heldtototal=0.410000; query probe 1 returns holdabilityratio 0.720000 exact (bad
+holdabilityfigures, bad probe refused; query before
+configure refused). Status reports the holdabilityratio/heldtototal or
+empty. Config carries holdabilityfigures/result/heldtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts holdability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HoldabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-holdability-ratio.ts`, section `holdability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
