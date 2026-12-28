@@ -31698,6 +31698,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1125 circulationability-ratio trap (sequence 2026-12-25cw slice 3)
+
+**What.** `circulationabilityRatio({name?, op, circulationabilityfigures?, probe?})`
+durable named configure/query/status, exact Circulationability ratio for circulationabilityfigures parameters (circulatable items over total items, with circulated items over those total items) over configured circulationabilityfigures (circulationabilityratio/circulatableitems/totalitems/circulateditems journaled, circulationabilityratio exact, bad circulationabilityfigures refused named) so an agent states a Circulationability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`circulationability-ratio-configured` / `circulationability-ratio-queried`
+/ `circulationability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure circulationabilityfigures: [890, 1000, 660] journaling
+circulationabilityratio:0.890000|circulatableitems:890.000000|totalitems:1000.000000|circulateditems:660.000000
+and circulatedtototal=0.660000; query probe 1 returns circulationabilityratio 0.890000 exact (bad
+circulationabilityfigures, bad probe refused; query before
+configure refused). Status reports the circulationabilityratio/circulatedtototal or
+empty. Config carries circulationabilityfigures/result/circulatedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts circulationability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CirculationabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-circulationability-ratio.ts`, section `circulationability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
