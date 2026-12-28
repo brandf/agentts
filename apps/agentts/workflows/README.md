@@ -31948,6 +31948,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1135 rebindability-ratio trap (sequence 2026-12-25cx slice 6)
+
+**What.** `rebindabilityRatio({name?, op, rebindabilityfigures?, probe?})`
+durable named configure/query/status, exact Rebindability ratio for rebindabilityfigures parameters (rebindable items over total items, with rebound items over those total items) over configured rebindabilityfigures (rebindabilityratio/rebindableitems/totalitems/rebounditems journaled, rebindabilityratio exact, bad rebindabilityfigures refused named) so an agent states a Rebindability ratio of sixty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`rebindability-ratio-configured` / `rebindability-ratio-queried`
+/ `rebindability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure rebindabilityfigures: [620, 1000, 330] journaling
+rebindabilityratio:0.620000|rebindableitems:620.000000|totalitems:1000.000000|rebounditems:330.000000
+and reboundtototal=0.330000; query probe 1 returns rebindabilityratio 0.620000 exact (bad
+rebindabilityfigures, bad probe refused; query before
+configure refused). Status reports the rebindabilityratio/reboundtototal or
+empty. Config carries rebindabilityfigures/result/reboundtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts rebindability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RebindabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-rebindability-ratio.ts`, section `rebindability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
