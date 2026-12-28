@@ -1568,6 +1568,7 @@ function usage(): never {
   agentts recallability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (recallability-ratio trap, sequence 2026-12-25cu slice 7: list a run's journaled recallability-ratio records — workflows recallabilityRatio({name?, op, recallabilityfigures?, probe?}) durable named configure/query/status, exact Recallability ratio for recallabilityfigures parameters (recallable items over total items, with recalled items over those total items) over configured recallabilityfigures (recallabilityratio/recallableitems/totalitems/recalleditems journaled, recallabilityratio exact, bad recallabilityfigures refused named) so an agent states a Recallability ratio of eighty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts holdability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (holdability-ratio trap, sequence 2026-12-25cv slice 1: list a run's journaled holdability-ratio records — workflows holdabilityRatio({name?, op, holdabilityfigures?, probe?}) durable named configure/query/status, exact Holdability ratio for holdabilityfigures parameters (holdable items over total items, with held items over those total items) over configured holdabilityfigures (holdabilityratio/holdableitems/totalitems/helditems journaled, holdabilityratio exact, bad holdabilityfigures refused named) so an agent states a Holdability ratio of seventy two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts waitlistability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (waitlistability-ratio trap, sequence 2026-12-25cv slice 2: list a run's journaled waitlistability-ratio records — workflows waitlistabilityRatio({name?, op, waitlistabilityfigures?, probe?}) durable named configure/query/status, exact Waitlistability ratio for waitlistabilityfigures parameters (waitlistable items over total items, with waitlisted items over those total items) over configured waitlistabilityfigures (waitlistabilityratio/waitlistableitems/totalitems/waitlisteditems journaled, waitlistabilityratio exact, bad waitlistabilityfigures refused named) so an agent states a Waitlistability ratio of fifty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts checkinability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (checkinability-ratio trap, sequence 2026-12-25cv slice 3: list a run's journaled checkinability-ratio records — workflows checkinabilityRatio({name?, op, checkinabilityfigures?, probe?}) durable named configure/query/status, exact Checkinability ratio for checkinabilityfigures parameters (checkinable items over total items, with checkedin items over those total items) over configured checkinabilityfigures (checkinabilityratio/checkinableitems/totalitems/checkedinitems journaled, checkinabilityratio exact, bad checkinabilityfigures refused named) so an agent states a Checkinability ratio of ninety one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -53247,6 +53248,54 @@ async function cmdWaitlistabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Checkinability ratio list (sequence 2026-12-25cv slice 3):
+ * a run's journaled checkinability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdCheckinabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`checkinability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listCheckinabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "checkinability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no checkinability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`checkinability-ratio "${e.name}" ${e.op} ${e.checkinabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -57604,6 +57653,8 @@ async function main(): Promise<number> {
         return await cmdHoldabilityRatio(args);
       case "waitlistability-ratio":
         return await cmdWaitlistabilityRatio(args);
+      case "checkinability-ratio":
+        return await cmdCheckinabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

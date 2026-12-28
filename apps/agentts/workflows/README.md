@@ -31523,6 +31523,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1118 checkinability-ratio trap (sequence 2026-12-25cv slice 3)
+
+**What.** `checkinabilityRatio({name?, op, checkinabilityfigures?, probe?})`
+durable named configure/query/status, exact Checkinability ratio for checkinabilityfigures parameters (checkinable items over total items, with checkedin items over those total items) over configured checkinabilityfigures (checkinabilityratio/checkinableitems/totalitems/checkedinitems journaled, checkinabilityratio exact, bad checkinabilityfigures refused named) so an agent states a Checkinability ratio of ninety one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`checkinability-ratio-configured` / `checkinability-ratio-queried`
+/ `checkinability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure checkinabilityfigures: [910, 1000, 680] journaling
+checkinabilityratio:0.910000|checkinableitems:910.000000|totalitems:1000.000000|checkedinitems:680.000000
+and checkedintototal=0.680000; query probe 1 returns checkinabilityratio 0.910000 exact (bad
+checkinabilityfigures, bad probe refused; query before
+configure refused). Status reports the checkinabilityratio/checkedintototal or
+empty. Config carries checkinabilityfigures/result/checkedintototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts checkinability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CheckinabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-checkinability-ratio.ts`, section `checkinability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
