@@ -31823,6 +31823,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1130 restorationability-ratio trap (sequence 2026-12-25cx slice 1)
+
+**What.** `restorationabilityRatio({name?, op, restorationabilityfigures?, probe?})`
+durable named configure/query/status, exact Restorationability ratio for restorationabilityfigures parameters (restorable items over total items, with restored items over those total items) over configured restorationabilityfigures (restorationabilityratio/restorableitems/totalitems/restoreditems journaled, restorationabilityratio exact, bad restorationabilityfigures refused named) so an agent states a Restorationability ratio of eighty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`restorationability-ratio-configured` / `restorationability-ratio-queried`
+/ `restorationability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure restorationabilityfigures: [820, 1000, 470] journaling
+restorationabilityratio:0.820000|restorableitems:820.000000|totalitems:1000.000000|restoreditems:470.000000
+and restoredtototal=0.470000; query probe 1 returns restorationabilityratio 0.820000 exact (bad
+restorationabilityfigures, bad probe refused; query before
+configure refused). Status reports the restorationabilityratio/restoredtototal or
+empty. Config carries restorationabilityfigures/result/restoredtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts restorationability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RestorationabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-restorationability-ratio.ts`, section `restorationability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
