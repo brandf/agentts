@@ -10474,6 +10474,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "thawability-ratio",
+   "file": "tests/test-thawability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "thawability-ratio trap suite (sequence 2026-12-25db slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
