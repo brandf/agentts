@@ -30848,6 +30848,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1091 visualizability-ratio trap (sequence 2026-12-25cr slice 4)
+
+**What.** `visualizabilityRatio({name?, op, visualizabilityfigures?, probe?})`
+durable named configure/query/status, exact Visualizability ratio for visualizabilityfigures parameters (visualizable items over total items, with visualized items over those total items) over configured visualizabilityfigures (visualizabilityratio/visualizableitems/totalitems/visualizeditems journaled, visualizabilityratio exact, bad visualizabilityfigures refused named) so an agent states a Visualizability ratio of eighty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`visualizability-ratio-configured` / `visualizability-ratio-queried`
+/ `visualizability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure visualizabilityfigures: [880, 1000, 620] journaling
+visualizabilityratio:0.880000|visualizableitems:880.000000|totalitems:1000.000000|visualizeditems:620.000000
+and visualizedtototal=0.620000; query probe 1 returns visualizabilityratio 0.880000 exact (bad
+visualizabilityfigures, bad probe refused; query before
+configure refused). Status reports the visualizabilityratio/visualizedtototal or
+empty. Config carries visualizabilityfigures/result/visualizedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts visualizability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `VisualizabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-visualizability-ratio.ts`, section `visualizability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
