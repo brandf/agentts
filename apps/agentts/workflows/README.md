@@ -30823,6 +30823,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1090 dashboardability-ratio trap (sequence 2026-12-25cr slice 3)
+
+**What.** `dashboardabilityRatio({name?, op, dashboardabilityfigures?, probe?})`
+durable named configure/query/status, exact Dashboardability ratio for dashboardabilityfigures parameters (dashboardable items over total items, with dashboarded items over those total items) over configured dashboardabilityfigures (dashboardabilityratio/dashboardableitems/totalitems/dashboardeditems journaled, dashboardabilityratio exact, bad dashboardabilityfigures refused named) so an agent states a Dashboardability ratio of sixty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`dashboardability-ratio-configured` / `dashboardability-ratio-queried`
+/ `dashboardability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure dashboardabilityfigures: [630, 1000, 380] journaling
+dashboardabilityratio:0.630000|dashboardableitems:630.000000|totalitems:1000.000000|dashboardeditems:380.000000
+and dashboardedtototal=0.380000; query probe 1 returns dashboardabilityratio 0.630000 exact (bad
+dashboardabilityfigures, bad probe refused; query before
+configure refused). Status reports the dashboardabilityratio/dashboardedtototal or
+empty. Config carries dashboardabilityfigures/result/dashboardedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts dashboardability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DashboardabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-dashboardability-ratio.ts`, section `dashboardability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
