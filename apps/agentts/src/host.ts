@@ -1145,6 +1145,7 @@ import {
   resolveRepairabilityRatioTrap,
   resolveMendabilityRatioTrap,
   resolveLaminatabilityRatioTrap,
+  resolveEncapsulationabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -34346,6 +34347,30 @@ export class Host {
       }));
   }
 
+  /** Queryable encapsulationability-ratio (sequence 2026-12-25cy slice 6):
+   * journaled encapsulationability-ratio-configured, encapsulationability-ratio-queried, encapsulationability-ratio-status records, optionally filtered by name. */
+  listEncapsulationabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`encapsulationability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`encapsulationability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["encapsulationability-ratio-configured", "encapsulationability-ratio-queried", "encapsulationability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        encapsulationabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -42689,6 +42714,11 @@ export class Host {
         // Laminatability ratio trap (sequence 2026-12-25cy slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveLaminatabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "encapsulationabilityRatio": {
+        // Encapsulationability ratio trap (sequence 2026-12-25cy slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveEncapsulationabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
