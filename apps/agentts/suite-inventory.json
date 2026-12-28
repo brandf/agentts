@@ -10357,6 +10357,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "exhibitionability-ratio",
+   "file": "tests/test-exhibitionability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "exhibitionability-ratio trap suite (sequence 2026-12-25cz slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

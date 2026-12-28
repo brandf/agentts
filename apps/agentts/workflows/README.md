@@ -32198,6 +32198,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1145 exhibitionability-ratio trap (sequence 2026-12-25cz slice 2)
+
+**What.** `exhibitionabilityRatio({name?, op, exhibitionabilityfigures?, probe?})`
+durable named configure/query/status, exact Exhibitionability ratio for exhibitionabilityfigures parameters (exhibitable items over total items, with exhibited items over those total items) over configured exhibitionabilityfigures (exhibitionabilityratio/exhibitableitems/totalitems/exhibiteditems journaled, exhibitionabilityratio exact, bad exhibitionabilityfigures refused named) so an agent states a Exhibitionability ratio of sixty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`exhibitionability-ratio-configured` / `exhibitionability-ratio-queried`
+/ `exhibitionability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure exhibitionabilityfigures: [660, 1000, 280] journaling
+exhibitionabilityratio:0.660000|exhibitableitems:660.000000|totalitems:1000.000000|exhibiteditems:280.000000
+and exhibitedtototal=0.280000; query probe 1 returns exhibitionabilityratio 0.660000 exact (bad
+exhibitionabilityfigures, bad probe refused; query before
+configure refused). Status reports the exhibitionabilityratio/exhibitedtototal or
+empty. Config carries exhibitionabilityfigures/result/exhibitedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts exhibitionability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ExhibitionabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-exhibitionability-ratio.ts`, section `exhibitionability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
