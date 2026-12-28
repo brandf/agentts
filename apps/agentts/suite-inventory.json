@@ -10753,6 +10753,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "charability-ratio",
+   "file": "tests/test-charability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "charability-ratio trap suite (sequence 2026-12-25df slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
