@@ -1582,6 +1582,7 @@ function usage(): never {
   agentts bindingability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bindingability-ratio trap, sequence 2026-12-25cw slice 7: list a run's journaled bindingability-ratio records — workflows bindingabilityRatio({name?, op, bindingabilityfigures?, probe?}) durable named configure/query/status, exact Bindingability ratio for bindingabilityfigures parameters (bindable items over total items, with bound items over those total items) over configured bindingabilityfigures (bindingabilityratio/bindableitems/totalitems/bounditems journaled, bindingabilityratio exact, bad bindingabilityfigures refused named) so an agent states a Bindingability ratio of seventy one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts restorationability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (restorationability-ratio trap, sequence 2026-12-25cx slice 1: list a run's journaled restorationability-ratio records — workflows restorationabilityRatio({name?, op, restorationabilityfigures?, probe?}) durable named configure/query/status, exact Restorationability ratio for restorationabilityfigures parameters (restorable items over total items, with restored items over those total items) over configured restorationabilityfigures (restorationabilityratio/restorableitems/totalitems/restoreditems journaled, restorationabilityratio exact, bad restorationabilityfigures refused named) so an agent states a Restorationability ratio of eighty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts conservationability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (conservationability-ratio trap, sequence 2026-12-25cx slice 2: list a run's journaled conservationability-ratio records — workflows conservationabilityRatio({name?, op, conservationabilityfigures?, probe?}) durable named configure/query/status, exact Conservationability ratio for conservationabilityfigures parameters (conservable items over total items, with conserved items over those total items) over configured conservationabilityfigures (conservationabilityratio/conservableitems/totalitems/conserveditems journaled, conservationabilityratio exact, bad conservationabilityfigures refused named) so an agent states a Conservationability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts provenanceability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (provenanceability-ratio trap, sequence 2026-12-25cx slice 3: list a run's journaled provenanceability-ratio records — workflows provenanceabilityRatio({name?, op, provenanceabilityfigures?, probe?}) durable named configure/query/status, exact Provenanceability ratio for provenanceabilityfigures parameters (provenanceable items over total items, with provenanced items over those total items) over configured provenanceabilityfigures (provenanceabilityratio/provenanceableitems/totalitems/provenanceditems journaled, provenanceabilityratio exact, bad provenanceabilityfigures refused named) so an agent states a Provenanceability ratio of sixty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -53933,6 +53934,54 @@ async function cmdConservationabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Provenanceability ratio list (sequence 2026-12-25cx slice 3):
+ * a run's journaled provenanceability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdProvenanceabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`provenanceability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listProvenanceabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "provenanceability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no provenanceability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`provenanceability-ratio "${e.name}" ${e.op} ${e.provenanceabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -58318,6 +58367,8 @@ async function main(): Promise<number> {
         return await cmdRestorationabilityRatio(args);
       case "conservationability-ratio":
         return await cmdConservationabilityRatio(args);
+      case "provenanceability-ratio":
+        return await cmdProvenanceabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

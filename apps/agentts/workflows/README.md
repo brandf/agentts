@@ -31873,6 +31873,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1132 provenanceability-ratio trap (sequence 2026-12-25cx slice 3)
+
+**What.** `provenanceabilityRatio({name?, op, provenanceabilityfigures?, probe?})`
+durable named configure/query/status, exact Provenanceability ratio for provenanceabilityfigures parameters (provenanceable items over total items, with provenanced items over those total items) over configured provenanceabilityfigures (provenanceabilityratio/provenanceableitems/totalitems/provenanceditems journaled, provenanceabilityratio exact, bad provenanceabilityfigures refused named) so an agent states a Provenanceability ratio of sixty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`provenanceability-ratio-configured` / `provenanceability-ratio-queried`
+/ `provenanceability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure provenanceabilityfigures: [660, 1000, 280] journaling
+provenanceabilityratio:0.660000|provenanceableitems:660.000000|totalitems:1000.000000|provenanceditems:280.000000
+and provenancedtototal=0.280000; query probe 1 returns provenanceabilityratio 0.660000 exact (bad
+provenanceabilityfigures, bad probe refused; query before
+configure refused). Status reports the provenanceabilityratio/provenancedtototal or
+empty. Config carries provenanceabilityfigures/result/provenancedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts provenanceability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ProvenanceabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-provenanceability-ratio.ts`, section `provenanceability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
