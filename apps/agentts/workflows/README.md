@@ -31548,6 +31548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1119 checkoutability-ratio trap (sequence 2026-12-25cv slice 4)
+
+**What.** `checkoutabilityRatio({name?, op, checkoutabilityfigures?, probe?})`
+durable named configure/query/status, exact Checkoutability ratio for checkoutabilityfigures parameters (checkoutable items over total items, with checkedout items over those total items) over configured checkoutabilityfigures (checkoutabilityratio/checkoutableitems/totalitems/checkedoutitems journaled, checkoutabilityratio exact, bad checkoutabilityfigures refused named) so an agent states a Checkoutability ratio of eighty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`checkoutability-ratio-configured` / `checkoutability-ratio-queried`
+/ `checkoutability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure checkoutabilityfigures: [860, 1000, 590] journaling
+checkoutabilityratio:0.860000|checkoutableitems:860.000000|totalitems:1000.000000|checkedoutitems:590.000000
+and checkedouttototal=0.590000; query probe 1 returns checkoutabilityratio 0.860000 exact (bad
+checkoutabilityfigures, bad probe refused; query before
+configure refused). Status reports the checkoutabilityratio/checkedouttototal or
+empty. Config carries checkoutabilityfigures/result/checkedouttototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts checkoutability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CheckoutabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-checkoutability-ratio.ts`, section `checkoutability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
