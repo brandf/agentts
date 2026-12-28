@@ -1200,6 +1200,7 @@ export const WRAPPER_NAMES = new Set([
   "parboilabilityRatio",
   "scaldabilityRatio",
   "stirfryabilityRatio",
+  "deepfryabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2326,6 +2327,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   parboilabilityRatio: ["ParboilabilityRatioSpec", "ParboilabilityRatioResult"],
   scaldabilityRatio: ["ScaldabilityRatioSpec", "ScaldabilityRatioResult"],
   stirfryabilityRatio: ["StirfryabilityRatioSpec", "StirfryabilityRatioResult"],
+  deepfryabilityRatio: ["DeepfryabilityRatioSpec", "DeepfryabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

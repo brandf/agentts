@@ -10699,6 +10699,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "deepfryability-ratio",
+   "file": "tests/test-deepfryability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "deepfryability-ratio trap suite (sequence 2026-12-25de slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

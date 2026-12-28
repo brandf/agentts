@@ -33148,6 +33148,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1183 deepfryability-ratio trap (sequence 2026-12-25de slice 5)
+
+**What.** `deepfryabilityRatio({name?, op, deepfryabilityfigures?, probe?})`
+durable named configure/query/status, exact Deepfryability ratio for deepfryabilityfigures parameters (deepfryable items over total items, with deepfried items over those total items) over configured deepfryabilityfigures (deepfryabilityratio/deepfryableitems/totalitems/deepfrieditems journaled, deepfryabilityratio exact, bad deepfryabilityfigures refused named) so an agent states a Deepfryability ratio of seventy eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`deepfryability-ratio-configured` / `deepfryability-ratio-queried`
+/ `deepfryability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure deepfryabilityfigures: [780, 1000, 410] journaling
+deepfryabilityratio:0.780000|deepfryableitems:780.000000|totalitems:1000.000000|deepfrieditems:410.000000
+and deepfriedtototal=0.410000; query probe 1 returns deepfryabilityratio 0.780000 exact (bad
+deepfryabilityfigures, bad probe refused; query before
+configure refused). Status reports the deepfryabilityratio/deepfriedtototal or
+empty. Config carries deepfryabilityfigures/result/deepfriedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts deepfryability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DeepfryabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-deepfryability-ratio.ts`, section `deepfryability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
