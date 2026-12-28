@@ -9745,6 +9745,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "detectability-ratio",
+   "file": "tests/test-detectability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "detectability-ratio trap suite (sequence 2026-12-25cp slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
