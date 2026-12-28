@@ -1578,6 +1578,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-depositability-ratio.ts"
     ],
+    "depreciability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-depreciability-ratio.ts"
+    ],
     "dersimonian-laird": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-dersimonian-laird.ts"
@@ -9617,6 +9621,18 @@
       "unresolved path segments: queue.json"
     ],
     "depositability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "depreciability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

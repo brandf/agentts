@@ -30023,6 +30023,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1058 depreciability-ratio trap (sequence 2026-12-25cm slice 6)
+
+**What.** `depreciabilityRatio({name?, op, depreciabilityfigures?, probe?})`
+durable named configure/query/status, exact Depreciability ratio for depreciabilityfigures parameters (depreciable items over total items, with depreciated items over those total items) over configured depreciabilityfigures (depreciabilityratio/depreciableitems/totalitems/depreciateditems journaled, depreciabilityratio exact, bad depreciabilityfigures refused named) so an agent states a Depreciability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`depreciability-ratio-configured` / `depreciability-ratio-queried`
+/ `depreciability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure depreciabilityfigures: [730, 1000, 450] journaling
+depreciabilityratio:0.730000|depreciableitems:730.000000|totalitems:1000.000000|depreciateditems:450.000000
+and depreciatedtototal=0.450000; query probe 1 returns depreciabilityratio 0.730000 exact (bad
+depreciabilityfigures, bad probe refused; query before
+configure refused). Status reports the depreciabilityratio/depreciatedtototal or
+empty. Config carries depreciabilityfigures/result/depreciatedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts depreciability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DepreciabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-depreciability-ratio.ts`, section `depreciability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

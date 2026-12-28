@@ -1508,6 +1508,7 @@ function usage(): never {
   agentts apportionability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (apportionability-ratio trap, sequence 2026-12-25cm slice 3: list a run's journaled apportionability-ratio records — workflows apportionabilityRatio({name?, op, apportionabilityfigures?, probe?}) durable named configure/query/status, exact Apportionability ratio for apportionabilityfigures parameters (apportionable items over total items, with apportioned items over those total items) over configured apportionabilityfigures (apportionabilityratio/apportionableitems/totalitems/apportioneditems journaled, apportionabilityratio exact, bad apportionabilityfigures refused named) so an agent states a Apportionability ratio of eighty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts capitalizability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (capitalizability-ratio trap, sequence 2026-12-25cm slice 4: list a run's journaled capitalizability-ratio records — workflows capitalizabilityRatio({name?, op, capitalizabilityfigures?, probe?}) durable named configure/query/status, exact Capitalizability ratio for capitalizabilityfigures parameters (capitalizable items over total items, with capitalized items over those total items) over configured capitalizabilityfigures (capitalizabilityratio/capitalizableitems/totalitems/capitalizeditems journaled, capitalizabilityratio exact, bad capitalizabilityfigures refused named) so an agent states a Capitalizability ratio of fifty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts amortizability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (amortizability-ratio trap, sequence 2026-12-25cm slice 5: list a run's journaled amortizability-ratio records — workflows amortizabilityRatio({name?, op, amortizabilityfigures?, probe?}) durable named configure/query/status, exact Amortizability ratio for amortizabilityfigures parameters (amortizable items over total items, with amortized items over those total items) over configured amortizabilityfigures (amortizabilityratio/amortizableitems/totalitems/amortizeditems journaled, amortizabilityratio exact, bad amortizabilityfigures refused named) so an agent states a Amortizability ratio of eighty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts depreciability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (depreciability-ratio trap, sequence 2026-12-25cm slice 6: list a run's journaled depreciability-ratio records — workflows depreciabilityRatio({name?, op, depreciabilityfigures?, probe?}) durable named configure/query/status, exact Depreciability ratio for depreciabilityfigures parameters (depreciable items over total items, with depreciated items over those total items) over configured depreciabilityfigures (depreciabilityratio/depreciableitems/totalitems/depreciateditems journaled, depreciabilityratio exact, bad depreciabilityfigures refused named) so an agent states a Depreciability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -50307,6 +50308,54 @@ async function cmdAmortizabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Depreciability ratio list (sequence 2026-12-25cm slice 6):
+ * a run's journaled depreciability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdDepreciabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`depreciability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listDepreciabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "depreciability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no depreciability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`depreciability-ratio "${e.name}" ${e.op} ${e.depreciabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -54544,6 +54593,8 @@ async function main(): Promise<number> {
         return await cmdCapitalizabilityRatio(args);
       case "amortizability-ratio":
         return await cmdAmortizabilityRatio(args);
+      case "depreciability-ratio":
+        return await cmdDepreciabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
