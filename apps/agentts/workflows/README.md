@@ -31923,6 +31923,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1134 deacidifiability-ratio trap (sequence 2026-12-25cx slice 5)
+
+**What.** `deacidifiabilityRatio({name?, op, deacidifiabilityfigures?, probe?})`
+durable named configure/query/status, exact Deacidifiability ratio for deacidifiabilityfigures parameters (deacidifiable items over total items, with deacidified items over those total items) over configured deacidifiabilityfigures (deacidifiabilityratio/deacidifiableitems/totalitems/deacidifieditems journaled, deacidifiabilityratio exact, bad deacidifiabilityfigures refused named) so an agent states a Deacidifiability ratio of fifty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`deacidifiability-ratio-configured` / `deacidifiability-ratio-queried`
+/ `deacidifiability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure deacidifiabilityfigures: [540, 1000, 210] journaling
+deacidifiabilityratio:0.540000|deacidifiableitems:540.000000|totalitems:1000.000000|deacidifieditems:210.000000
+and deacidifiedtototal=0.210000; query probe 1 returns deacidifiabilityratio 0.540000 exact (bad
+deacidifiabilityfigures, bad probe refused; query before
+configure refused). Status reports the deacidifiabilityratio/deacidifiedtototal or
+empty. Config carries deacidifiabilityfigures/result/deacidifiedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts deacidifiability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DeacidifiabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-deacidifiability-ratio.ts`, section `deacidifiability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

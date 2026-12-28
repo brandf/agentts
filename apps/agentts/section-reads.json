@@ -1554,6 +1554,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-deaccessionability-ratio.ts"
     ],
+    "deacidifiability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-deacidifiability-ratio.ts"
+    ],
     "deadlines": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-deadlines.ts"
@@ -9849,6 +9853,18 @@
       "unresolved path segments: queue.json"
     ],
     "deaccessionability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "deacidifiability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
