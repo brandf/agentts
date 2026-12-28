@@ -10141,6 +10141,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "accessionability-ratio",
+   "file": "tests/test-accessionability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "accessionability-ratio trap suite (sequence 2026-12-25cv slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

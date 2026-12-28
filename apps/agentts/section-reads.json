@@ -10,6 +10,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-accessibility-ratio.ts"
     ],
+    "accessionability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-accessionability-ratio.ts"
+    ],
     "accuracy-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-accuracy-ratio.ts"
@@ -5315,6 +5319,18 @@
       "unresolved path segments: queue.json"
     ],
     "accessibility-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "accessionability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

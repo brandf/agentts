@@ -31598,6 +31598,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1121 accessionability-ratio trap (sequence 2026-12-25cv slice 6)
+
+**What.** `accessionabilityRatio({name?, op, accessionabilityfigures?, probe?})`
+durable named configure/query/status, exact Accessionability ratio for accessionabilityfigures parameters (accessionable items over total items, with accessioned items over those total items) over configured accessionabilityfigures (accessionabilityratio/accessionableitems/totalitems/accessioneditems journaled, accessionabilityratio exact, bad accessionabilityfigures refused named) so an agent states a Accessionability ratio of seventy seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`accessionability-ratio-configured` / `accessionability-ratio-queried`
+/ `accessionability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure accessionabilityfigures: [770, 1000, 480] journaling
+accessionabilityratio:0.770000|accessionableitems:770.000000|totalitems:1000.000000|accessioneditems:480.000000
+and accessionedtototal=0.480000; query probe 1 returns accessionabilityratio 0.770000 exact (bad
+accessionabilityfigures, bad probe refused; query before
+configure refused). Status reports the accessionabilityratio/accessionedtototal or
+empty. Config carries accessionabilityfigures/result/accessionedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts accessionability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AccessionabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-accessionability-ratio.ts`, section `accessionability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
