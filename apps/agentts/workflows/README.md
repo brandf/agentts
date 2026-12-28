@@ -30273,6 +30273,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1068 corroborability-ratio trap (sequence 2026-12-25co slice 2)
+
+**What.** `corroborabilityRatio({name?, op, corroborabilityfigures?, probe?})`
+durable named configure/query/status, exact Corroborability ratio for corroborabilityfigures parameters (corroborable items over total items, with corroborated items over those total items) over configured corroborabilityfigures (corroborabilityratio/corroborableitems/totalitems/corroborateditems journaled, corroborabilityratio exact, bad corroborabilityfigures refused named) so an agent states a Corroborability ratio of seventy six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`corroborability-ratio-configured` / `corroborability-ratio-queried`
+/ `corroborability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure corroborabilityfigures: [760, 1000, 470] journaling
+corroborabilityratio:0.760000|corroborableitems:760.000000|totalitems:1000.000000|corroborateditems:470.000000
+and corroboratedtototal=0.470000; query probe 1 returns corroborabilityratio 0.760000 exact (bad
+corroborabilityfigures, bad probe refused; query before
+configure refused). Status reports the corroborabilityratio/corroboratedtototal or
+empty. Config carries corroborabilityfigures/result/corroboratedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts corroborability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CorroborabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-corroborability-ratio.ts`, section `corroborability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
