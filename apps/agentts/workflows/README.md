@@ -33423,6 +33423,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1194 canningability-ratio trap (sequence 2026-12-25dg slice 2)
+
+**What.** `canningabilityRatio({name?, op, canningabilityfigures?, probe?})`
+durable named configure/query/status, exact Canningability ratio for canningabilityfigures parameters (cannable items over total items, with canned items over those total items) over configured canningabilityfigures (canningabilityratio/cannableitems/totalitems/canneditems journaled, canningabilityratio exact, bad canningabilityfigures refused named) so an agent states a Canningability ratio of eighty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`canningability-ratio-configured` / `canningability-ratio-queried`
+/ `canningability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure canningabilityfigures: [830, 1000, 470] journaling
+canningabilityratio:0.830000|cannableitems:830.000000|totalitems:1000.000000|canneditems:470.000000
+and cannedtototal=0.470000; query probe 1 returns canningabilityratio 0.830000 exact (bad
+canningabilityfigures, bad probe refused; query before
+configure refused). Status reports the canningabilityratio/cannedtototal or
+empty. Config carries canningabilityfigures/result/cannedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts canningability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CanningabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-canningability-ratio.ts`, section `canningability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
