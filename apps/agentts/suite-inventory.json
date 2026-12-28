@@ -9979,6 +9979,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "citability-ratio",
+   "file": "tests/test-citability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "citability-ratio trap suite (sequence 2026-12-25ct slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

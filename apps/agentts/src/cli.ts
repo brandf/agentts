@@ -1553,6 +1553,7 @@ function usage(): never {
   agentts narratability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (narratability-ratio trap, sequence 2026-12-25cs slice 6: list a run's journaled narratability-ratio records — workflows narratabilityRatio({name?, op, narratabilityfigures?, probe?}) durable named configure/query/status, exact Narratability ratio for narratabilityfigures parameters (narratable items over total items, with narrated items over those total items) over configured narratabilityfigures (narratabilityratio/narratableitems/totalitems/narrateditems journaled, narratabilityratio exact, bad narratabilityfigures refused named) so an agent states a Narratability ratio of sixty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts translatability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (translatability-ratio trap, sequence 2026-12-25cs slice 7: list a run's journaled translatability-ratio records — workflows translatabilityRatio({name?, op, translatabilityfigures?, probe?}) durable named configure/query/status, exact Translatability ratio for translatabilityfigures parameters (translatable items over total items, with translated items over those total items) over configured translatabilityfigures (translatabilityratio/translatableitems/totalitems/translateditems journaled, translatabilityratio exact, bad translatabilityfigures refused named) so an agent states a Translatability ratio of fifty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts paraphrasability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (paraphrasability-ratio trap, sequence 2026-12-25ct slice 1: list a run's journaled paraphrasability-ratio records — workflows paraphrasabilityRatio({name?, op, paraphrasabilityfigures?, probe?}) durable named configure/query/status, exact Paraphrasability ratio for paraphrasabilityfigures parameters (paraphrasable items over total items, with paraphrased items over those total items) over configured paraphrasabilityfigures (paraphrasabilityratio/paraphrasableitems/totalitems/paraphraseditems journaled, paraphrasabilityratio exact, bad paraphrasabilityfigures refused named) so an agent states a Paraphrasability ratio of seventy eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts citability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (citability-ratio trap, sequence 2026-12-25ct slice 2: list a run's journaled citability-ratio records — workflows citabilityRatio({name?, op, citabilityfigures?, probe?}) durable named configure/query/status, exact Citability ratio for citabilityfigures parameters (citable items over total items, with cited items over those total items) over configured citabilityfigures (citabilityratio/citableitems/totalitems/citeditems journaled, citabilityratio exact, bad citabilityfigures refused named) so an agent states a Citability ratio of eighty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -52512,6 +52513,54 @@ async function cmdParaphrasabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Citability ratio list (sequence 2026-12-25ct slice 2):
+ * a run's journaled citability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdCitabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`citability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listCitabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "citability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no citability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`citability-ratio "${e.name}" ${e.op} ${e.citabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -56839,6 +56888,8 @@ async function main(): Promise<number> {
         return await cmdTranslatabilityRatio(args);
       case "paraphrasability-ratio":
         return await cmdParaphrasabilityRatio(args);
+      case "citability-ratio":
+        return await cmdCitabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
