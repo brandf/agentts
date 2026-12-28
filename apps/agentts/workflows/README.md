@@ -33473,6 +33473,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1196 marinatability-ratio trap (sequence 2026-12-25dg slice 4)
+
+**What.** `marinatabilityRatio({name?, op, marinatabilityfigures?, probe?})`
+durable named configure/query/status, exact Marinatability ratio for marinatabilityfigures parameters (marinatable items over total items, with marinated items over those total items) over configured marinatabilityfigures (marinatabilityratio/marinatableitems/totalitems/marinateditems journaled, marinatabilityratio exact, bad marinatabilityfigures refused named) so an agent states a Marinatability ratio of seventy seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`marinatability-ratio-configured` / `marinatability-ratio-queried`
+/ `marinatability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure marinatabilityfigures: [770, 1000, 420] journaling
+marinatabilityratio:0.770000|marinatableitems:770.000000|totalitems:1000.000000|marinateditems:420.000000
+and marinatedtototal=0.420000; query probe 1 returns marinatabilityratio 0.770000 exact (bad
+marinatabilityfigures, bad probe refused; query before
+configure refused). Status reports the marinatabilityratio/marinatedtototal or
+empty. Config carries marinatabilityfigures/result/marinatedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts marinatability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MarinatabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-marinatability-ratio.ts`, section `marinatability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
