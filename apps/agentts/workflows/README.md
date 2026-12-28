@@ -31123,6 +31123,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1102 paraphrasability-ratio trap (sequence 2026-12-25ct slice 1)
+
+**What.** `paraphrasabilityRatio({name?, op, paraphrasabilityfigures?, probe?})`
+durable named configure/query/status, exact Paraphrasability ratio for paraphrasabilityfigures parameters (paraphrasable items over total items, with paraphrased items over those total items) over configured paraphrasabilityfigures (paraphrasabilityratio/paraphrasableitems/totalitems/paraphraseditems journaled, paraphrasabilityratio exact, bad paraphrasabilityfigures refused named) so an agent states a Paraphrasability ratio of seventy eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`paraphrasability-ratio-configured` / `paraphrasability-ratio-queried`
+/ `paraphrasability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure paraphrasabilityfigures: [780, 1000, 450] journaling
+paraphrasabilityratio:0.780000|paraphrasableitems:780.000000|totalitems:1000.000000|paraphraseditems:450.000000
+and paraphrasedtototal=0.450000; query probe 1 returns paraphrasabilityratio 0.780000 exact (bad
+paraphrasabilityfigures, bad probe refused; query before
+configure refused). Status reports the paraphrasabilityratio/paraphrasedtototal or
+empty. Config carries paraphrasabilityfigures/result/paraphrasedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts paraphrasability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ParaphrasabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-paraphrasability-ratio.ts`, section `paraphrasability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

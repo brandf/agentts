@@ -1119,6 +1119,7 @@ export const WRAPPER_NAMES = new Set([
   "listabilityRatio",
   "narratabilityRatio",
   "translatabilityRatio",
+  "paraphrasabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2164,6 +2165,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   listabilityRatio: ["ListabilityRatioSpec", "ListabilityRatioResult"],
   narratabilityRatio: ["NarratabilityRatioSpec", "NarratabilityRatioResult"],
   translatabilityRatio: ["TranslatabilityRatioSpec", "TranslatabilityRatioResult"],
+  paraphrasabilityRatio: ["ParaphrasabilityRatioSpec", "ParaphrasabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

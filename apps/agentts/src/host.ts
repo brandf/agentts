@@ -1105,6 +1105,7 @@ import {
   resolveListabilityRatioTrap,
   resolveNarratabilityRatioTrap,
   resolveTranslatabilityRatioTrap,
+  resolveParaphrasabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -33346,6 +33347,30 @@ export class Host {
       }));
   }
 
+  /** Queryable paraphrasability-ratio (sequence 2026-12-25ct slice 1):
+   * journaled paraphrasability-ratio-configured, paraphrasability-ratio-queried, paraphrasability-ratio-status records, optionally filtered by name. */
+  listParaphrasabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`paraphrasability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`paraphrasability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["paraphrasability-ratio-configured", "paraphrasability-ratio-queried", "paraphrasability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        paraphrasabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -41489,6 +41514,11 @@ export class Host {
         // Translatability ratio trap (sequence 2026-12-25cs slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveTranslatabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "paraphrasabilityRatio": {
+        // Paraphrasability ratio trap (sequence 2026-12-25ct slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveParaphrasabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
