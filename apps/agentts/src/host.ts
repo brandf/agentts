@@ -1158,6 +1158,7 @@ import {
   resolvePackagabilityRatioTrap,
   resolvePalletizabilityRatioTrap,
   resolveCrateabilityRatioTrap,
+  resolveInsulatabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -34671,6 +34672,30 @@ export class Host {
       }));
   }
 
+  /** Queryable insulatability-ratio (sequence 2026-12-25da slice 5):
+   * journaled insulatability-ratio-configured, insulatability-ratio-queried, insulatability-ratio-status records, optionally filtered by name. */
+  listInsulatabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`insulatability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`insulatability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["insulatability-ratio-configured", "insulatability-ratio-queried", "insulatability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        insulatabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -43079,6 +43104,11 @@ export class Host {
         // Crateability ratio trap (sequence 2026-12-25da slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveCrateabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "insulatabilityRatio": {
+        // Insulatability ratio trap (sequence 2026-12-25da slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveInsulatabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
