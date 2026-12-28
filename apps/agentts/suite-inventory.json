@@ -9754,6 +9754,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "measurability-ratio",
+   "file": "tests/test-measurability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "measurability-ratio trap suite (sequence 2026-12-25cp slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
