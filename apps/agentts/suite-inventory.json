@@ -10402,6 +10402,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "shippability-ratio",
+   "file": "tests/test-shippability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "shippability-ratio trap suite (sequence 2026-12-25cz slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
