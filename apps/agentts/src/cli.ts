@@ -1587,6 +1587,7 @@ function usage(): never {
   agentts deacidifiability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (deacidifiability-ratio trap, sequence 2026-12-25cx slice 5: list a run's journaled deacidifiability-ratio records — workflows deacidifiabilityRatio({name?, op, deacidifiabilityfigures?, probe?}) durable named configure/query/status, exact Deacidifiability ratio for deacidifiabilityfigures parameters (deacidifiable items over total items, with deacidified items over those total items) over configured deacidifiabilityfigures (deacidifiabilityratio/deacidifiableitems/totalitems/deacidifieditems journaled, deacidifiabilityratio exact, bad deacidifiabilityfigures refused named) so an agent states a Deacidifiability ratio of fifty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts rebindability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (rebindability-ratio trap, sequence 2026-12-25cx slice 6: list a run's journaled rebindability-ratio records — workflows rebindabilityRatio({name?, op, rebindabilityfigures?, probe?}) durable named configure/query/status, exact Rebindability ratio for rebindabilityfigures parameters (rebindable items over total items, with rebound items over those total items) over configured rebindabilityfigures (rebindabilityratio/rebindableitems/totalitems/rebounditems journaled, rebindabilityratio exact, bad rebindabilityfigures refused named) so an agent states a Rebindability ratio of sixty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts inventoryability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (inventoryability-ratio trap, sequence 2026-12-25cx slice 7: list a run's journaled inventoryability-ratio records — workflows inventoryabilityRatio({name?, op, inventoryabilityfigures?, probe?}) durable named configure/query/status, exact Inventoryability ratio for inventoryabilityfigures parameters (inventoriable items over total items, with inventoried items over those total items) over configured inventoryabilityfigures (inventoryabilityratio/inventoriableitems/totalitems/inventorieditems journaled, inventoryabilityratio exact, bad inventoryabilityfigures refused named) so an agent states a Inventoryability ratio of eighty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts shelfreadability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (shelfreadability-ratio trap, sequence 2026-12-25cy slice 1: list a run's journaled shelfreadability-ratio records — workflows shelfreadabilityRatio({name?, op, shelfreadabilityfigures?, probe?}) durable named configure/query/status, exact Shelfreadability ratio for shelfreadabilityfigures parameters (shelfreadable items over total items, with shelf-read items over those total items) over configured shelfreadabilityfigures (shelfreadabilityratio/shelfreadableitems/totalitems/shelfreaditems journaled, shelfreadabilityratio exact, bad shelfreadabilityfigures refused named) so an agent states a Shelfreadability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -54178,6 +54179,54 @@ async function cmdInventoryabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Shelfreadability ratio list (sequence 2026-12-25cy slice 1):
+ * a run's journaled shelfreadability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdShelfreadabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`shelfreadability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listShelfreadabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "shelfreadability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no shelfreadability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`shelfreadability-ratio "${e.name}" ${e.op} ${e.shelfreadabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -58573,6 +58622,8 @@ async function main(): Promise<number> {
         return await cmdRebindabilityRatio(args);
       case "inventoryability-ratio":
         return await cmdInventoryabilityRatio(args);
+      case "shelfreadability-ratio":
+        return await cmdShelfreadabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

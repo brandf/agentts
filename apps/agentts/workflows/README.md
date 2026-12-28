@@ -31998,6 +31998,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1137 shelfreadability-ratio trap (sequence 2026-12-25cy slice 1)
+
+**What.** `shelfreadabilityRatio({name?, op, shelfreadabilityfigures?, probe?})`
+durable named configure/query/status, exact Shelfreadability ratio for shelfreadabilityfigures parameters (shelfreadable items over total items, with shelf-read items over those total items) over configured shelfreadabilityfigures (shelfreadabilityratio/shelfreadableitems/totalitems/shelfreaditems journaled, shelfreadabilityratio exact, bad shelfreadabilityfigures refused named) so an agent states a Shelfreadability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`shelfreadability-ratio-configured` / `shelfreadability-ratio-queried`
+/ `shelfreadability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure shelfreadabilityfigures: [840, 1000, 510] journaling
+shelfreadabilityratio:0.840000|shelfreadableitems:840.000000|totalitems:1000.000000|shelfreaditems:510.000000
+and shelfreadtototal=0.510000; query probe 1 returns shelfreadabilityratio 0.840000 exact (bad
+shelfreadabilityfigures, bad probe refused; query before
+configure refused). Status reports the shelfreadabilityratio/shelfreadtototal or
+empty. Config carries shelfreadabilityfigures/result/shelfreadtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts shelfreadability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ShelfreadabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-shelfreadability-ratio.ts`, section `shelfreadability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
