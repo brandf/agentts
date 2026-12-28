@@ -1590,6 +1590,7 @@ function usage(): never {
   agentts shelfreadability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (shelfreadability-ratio trap, sequence 2026-12-25cy slice 1: list a run's journaled shelfreadability-ratio records — workflows shelfreadabilityRatio({name?, op, shelfreadabilityfigures?, probe?}) durable named configure/query/status, exact Shelfreadability ratio for shelfreadabilityfigures parameters (shelfreadable items over total items, with shelf-read items over those total items) over configured shelfreadabilityfigures (shelfreadabilityratio/shelfreadableitems/totalitems/shelfreaditems journaled, shelfreadabilityratio exact, bad shelfreadabilityfigures refused named) so an agent states a Shelfreadability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts relabelability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (relabelability-ratio trap, sequence 2026-12-25cy slice 2: list a run's journaled relabelability-ratio records — workflows relabelabilityRatio({name?, op, relabelabilityfigures?, probe?}) durable named configure/query/status, exact Relabelability ratio for relabelabilityfigures parameters (relabelable items over total items, with relabeled items over those total items) over configured relabelabilityfigures (relabelabilityratio/relabelableitems/totalitems/relabeleditems journaled, relabelabilityratio exact, bad relabelabilityfigures refused named) so an agent states a Relabelability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts repairability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (repairability-ratio trap, sequence 2026-12-25cy slice 3: list a run's journaled repairability-ratio records — workflows repairabilityRatio({name?, op, repairabilityfigures?, probe?}) durable named configure/query/status, exact Repairability ratio for repairabilityfigures parameters (repairable items over total items, with repaired items over those total items) over configured repairabilityfigures (repairabilityratio/repairableitems/totalitems/repaireditems journaled, repairabilityratio exact, bad repairabilityfigures refused named) so an agent states a Repairability ratio of seventy seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts mendability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (mendability-ratio trap, sequence 2026-12-25cy slice 4: list a run's journaled mendability-ratio records — workflows mendabilityRatio({name?, op, mendabilityfigures?, probe?}) durable named configure/query/status, exact Mendability ratio for mendabilityfigures parameters (mendable items over total items, with mended items over those total items) over configured mendabilityfigures (mendabilityratio/mendableitems/totalitems/mendeditems journaled, mendabilityratio exact, bad mendabilityfigures refused named) so an agent states a Mendability ratio of fifty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -54325,6 +54326,54 @@ async function cmdRepairabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Mendability ratio list (sequence 2026-12-25cy slice 4):
+ * a run's journaled mendability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdMendabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`mendability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listMendabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "mendability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no mendability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`mendability-ratio "${e.name}" ${e.op} ${e.mendabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -58726,6 +58775,8 @@ async function main(): Promise<number> {
         return await cmdRelabelabilityRatio(args);
       case "repairability-ratio":
         return await cmdRepairabilityRatio(args);
+      case "mendability-ratio":
+        return await cmdMendabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
