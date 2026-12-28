@@ -29923,6 +29923,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1054 contributability-ratio trap (sequence 2026-12-25cm slice 2)
+
+**What.** `contributabilityRatio({name?, op, contributabilityfigures?, probe?})`
+durable named configure/query/status, exact Contributability ratio for contributabilityfigures parameters (contributable items over total items, with contributed items over those total items) over configured contributabilityfigures (contributabilityratio/contributableitems/totalitems/contributeditems journaled, contributabilityratio exact, bad contributabilityfigures refused named) so an agent states a Contributability ratio of sixty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`contributability-ratio-configured` / `contributability-ratio-queried`
+/ `contributability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure contributabilityfigures: [680, 1000, 390] journaling
+contributabilityratio:0.680000|contributableitems:680.000000|totalitems:1000.000000|contributeditems:390.000000
+and contributedtototal=0.390000; query probe 1 returns contributabilityratio 0.680000 exact (bad
+contributabilityfigures, bad probe refused; query before
+configure refused). Status reports the contributabilityratio/contributedtototal or
+empty. Config carries contributabilityfigures/result/contributedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts contributability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ContributabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-contributability-ratio.ts`, section `contributability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
