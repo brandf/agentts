@@ -1126,6 +1126,7 @@ export const WRAPPER_NAMES = new Set([
   "footnotabilityRatio",
   "glossabilityRatio",
   "crossreferencabilityRatio",
+  "bibliographabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2178,6 +2179,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   footnotabilityRatio: ["FootnotabilityRatioSpec", "FootnotabilityRatioResult"],
   glossabilityRatio: ["GlossabilityRatioSpec", "GlossabilityRatioResult"],
   crossreferencabilityRatio: ["CrossreferencabilityRatioSpec", "CrossreferencabilityRatioResult"],
+  bibliographabilityRatio: ["BibliographabilityRatioSpec", "BibliographabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
