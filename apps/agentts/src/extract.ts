@@ -1114,6 +1114,7 @@ export const WRAPPER_NAMES = new Set([
   "plottabilityRatio",
   "mappabilityRatio",
   "summarizabilityRatio",
+  "digestibilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2154,6 +2155,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   plottabilityRatio: ["PlottabilityRatioSpec", "PlottabilityRatioResult"],
   mappabilityRatio: ["MappabilityRatioSpec", "MappabilityRatioResult"],
   summarizabilityRatio: ["SummarizabilityRatioSpec", "SummarizabilityRatioResult"],
+  digestibilityRatio: ["DigestibilityRatioSpec", "DigestibilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
