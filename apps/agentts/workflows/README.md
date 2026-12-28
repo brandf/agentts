@@ -30073,6 +30073,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1060 deductibility-ratio trap (sequence 2026-12-25cn slice 1)
+
+**What.** `deductibilityRatio({name?, op, deductibilityfigures?, probe?})`
+durable named configure/query/status, exact Deductibility ratio for deductibilityfigures parameters (deductible items over total items, with deducted items over those total items) over configured deductibilityfigures (deductibilityratio/deductibleitems/totalitems/deducteditems journaled, deductibilityratio exact, bad deductibilityfigures refused named) so an agent states a Deductibility ratio of seventy one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`deductibility-ratio-configured` / `deductibility-ratio-queried`
+/ `deductibility-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure deductibilityfigures: [710, 1000, 430] journaling
+deductibilityratio:0.710000|deductibleitems:710.000000|totalitems:1000.000000|deducteditems:430.000000
+and deductedtototal=0.430000; query probe 1 returns deductibilityratio 0.710000 exact (bad
+deductibilityfigures, bad probe refused; query before
+configure refused). Status reports the deductibilityratio/deductedtototal or
+empty. Config carries deductibilityfigures/result/deductedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts deductibility-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DeductibilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-deductibility-ratio.ts`, section `deductibility-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
