@@ -10042,6 +10042,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "catalogability-ratio",
+   "file": "tests/test-catalogability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "catalogability-ratio trap suite (sequence 2026-12-25cu slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

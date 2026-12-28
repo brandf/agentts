@@ -1560,6 +1560,7 @@ function usage(): never {
   agentts glossability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (glossability-ratio trap, sequence 2026-12-25ct slice 6: list a run's journaled glossability-ratio records — workflows glossabilityRatio({name?, op, glossabilityfigures?, probe?}) durable named configure/query/status, exact Glossability ratio for glossabilityfigures parameters (glossable items over total items, with glossed items over those total items) over configured glossabilityfigures (glossabilityratio/glossableitems/totalitems/glosseditems journaled, glossabilityratio exact, bad glossabilityfigures refused named) so an agent states a Glossability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts crossreferencability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (crossreferencability-ratio trap, sequence 2026-12-25ct slice 7: list a run's journaled crossreferencability-ratio records — workflows crossreferencabilityRatio({name?, op, crossreferencabilityfigures?, probe?}) durable named configure/query/status, exact Crossreferencability ratio for crossreferencabilityfigures parameters (crossreferencable items over total items, with crossreferenced items over those total items) over configured crossreferencabilityfigures (crossreferencabilityratio/crossreferencableitems/totalitems/crossreferenceditems journaled, crossreferencabilityratio exact, bad crossreferencabilityfigures refused named) so an agent states a Crossreferencability ratio of fifty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts bibliographability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bibliographability-ratio trap, sequence 2026-12-25cu slice 1: list a run's journaled bibliographability-ratio records — workflows bibliographabilityRatio({name?, op, bibliographabilityfigures?, probe?}) durable named configure/query/status, exact Bibliographability ratio for bibliographabilityfigures parameters (bibliographable items over total items, with bibliographed items over those total items) over configured bibliographabilityfigures (bibliographabilityratio/bibliographableitems/totalitems/bibliographeditems journaled, bibliographabilityratio exact, bad bibliographabilityfigures refused named) so an agent states a Bibliographability ratio of sixty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts catalogability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (catalogability-ratio trap, sequence 2026-12-25cu slice 2: list a run's journaled catalogability-ratio records — workflows catalogabilityRatio({name?, op, catalogabilityfigures?, probe?}) durable named configure/query/status, exact Catalogability ratio for catalogabilityfigures parameters (catalogable items over total items, with cataloged items over those total items) over configured catalogabilityfigures (catalogabilityratio/catalogableitems/totalitems/catalogeditems journaled, catalogabilityratio exact, bad catalogabilityfigures refused named) so an agent states a Catalogability ratio of eighty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -52855,6 +52856,54 @@ async function cmdBibliographabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Catalogability ratio list (sequence 2026-12-25cu slice 2):
+ * a run's journaled catalogability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdCatalogabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`catalogability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listCatalogabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "catalogability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no catalogability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`catalogability-ratio "${e.name}" ${e.op} ${e.catalogabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -57196,6 +57245,8 @@ async function main(): Promise<number> {
         return await cmdCrossreferencabilityRatio(args);
       case "bibliographability-ratio":
         return await cmdBibliographabilityRatio(args);
+      case "catalogability-ratio":
+        return await cmdCatalogabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
