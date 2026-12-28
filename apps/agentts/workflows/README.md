@@ -33198,6 +33198,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1185 pressurecookability-ratio trap (sequence 2026-12-25de slice 7)
+
+**What.** `pressurecookabilityRatio({name?, op, pressurecookabilityfigures?, probe?})`
+durable named configure/query/status, exact Pressurecookability ratio for pressurecookabilityfigures parameters (pressurecookable items over total items, with pressurecooked items over those total items) over configured pressurecookabilityfigures (pressurecookabilityratio/pressurecookableitems/totalitems/pressurecookeditems journaled, pressurecookabilityratio exact, bad pressurecookabilityfigures refused named) so an agent states a Pressurecookability ratio of eighty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`pressurecookability-ratio-configured` / `pressurecookability-ratio-queried`
+/ `pressurecookability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure pressurecookabilityfigures: [880, 1000, 530] journaling
+pressurecookabilityratio:0.880000|pressurecookableitems:880.000000|totalitems:1000.000000|pressurecookeditems:530.000000
+and pressurecookedtototal=0.530000; query probe 1 returns pressurecookabilityratio 0.880000 exact (bad
+pressurecookabilityfigures, bad probe refused; query before
+configure refused). Status reports the pressurecookabilityratio/pressurecookedtototal or
+empty. Config carries pressurecookabilityfigures/result/pressurecookedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts pressurecookability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PressurecookabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pressurecookability-ratio.ts`, section `pressurecookability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

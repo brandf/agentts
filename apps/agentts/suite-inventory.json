@@ -10717,6 +10717,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "pressurecookability-ratio",
+   "file": "tests/test-pressurecookability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "pressurecookability-ratio trap suite (sequence 2026-12-25de slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
