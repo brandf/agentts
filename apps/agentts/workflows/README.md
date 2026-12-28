@@ -31898,6 +31898,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1133 classificationability-ratio trap (sequence 2026-12-25cx slice 4)
+
+**What.** `classificationabilityRatio({name?, op, classificationabilityfigures?, probe?})`
+durable named configure/query/status, exact Classificationability ratio for classificationabilityfigures parameters (classifiable items over total items, with classified items over those total items) over configured classificationabilityfigures (classificationabilityratio/classifiableitems/totalitems/classifieditems journaled, classificationabilityratio exact, bad classificationabilityfigures refused named) so an agent states a Classificationability ratio of ninety one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`classificationability-ratio-configured` / `classificationability-ratio-queried`
+/ `classificationability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure classificationabilityfigures: [910, 1000, 640] journaling
+classificationabilityratio:0.910000|classifiableitems:910.000000|totalitems:1000.000000|classifieditems:640.000000
+and classifiedtototal=0.640000; query probe 1 returns classificationabilityratio 0.910000 exact (bad
+classificationabilityfigures, bad probe refused; query before
+configure refused). Status reports the classificationabilityratio/classifiedtototal or
+empty. Config carries classificationabilityfigures/result/classifiedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts classificationability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ClassificationabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-classificationability-ratio.ts`, section `classificationability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
