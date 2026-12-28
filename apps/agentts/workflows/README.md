@@ -31648,6 +31648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1123 interlibraryloanability-ratio trap (sequence 2026-12-25cw slice 1)
+
+**What.** `interlibraryloanabilityRatio({name?, op, interlibraryloanabilityfigures?, probe?})`
+durable named configure/query/status, exact Interlibraryloanability ratio for interlibraryloanabilityfigures parameters (interlibraryloanable items over total items, with interlibraryloaned items over those total items) over configured interlibraryloanabilityfigures (interlibraryloanabilityratio/interlibraryloanableitems/totalitems/interlibraryloaneditems journaled, interlibraryloanabilityratio exact, bad interlibraryloanabilityfigures refused named) so an agent states a Interlibraryloanability ratio of sixty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`interlibraryloanability-ratio-configured` / `interlibraryloanability-ratio-queried`
+/ `interlibraryloanability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure interlibraryloanabilityfigures: [640, 1000, 310] journaling
+interlibraryloanabilityratio:0.640000|interlibraryloanableitems:640.000000|totalitems:1000.000000|interlibraryloaneditems:310.000000
+and interlibraryloanedtototal=0.310000; query probe 1 returns interlibraryloanabilityratio 0.640000 exact (bad
+interlibraryloanabilityfigures, bad probe refused; query before
+configure refused). Status reports the interlibraryloanabilityratio/interlibraryloanedtototal or
+empty. Config carries interlibraryloanabilityfigures/result/interlibraryloanedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts interlibraryloanability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `InterlibraryloanabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-interlibraryloanability-ratio.ts`, section `interlibraryloanability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
