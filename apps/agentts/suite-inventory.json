@@ -9502,6 +9502,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "withdrawability-ratio",
+   "file": "tests/test-withdrawability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "withdrawability-ratio trap suite (sequence 2026-12-25cl slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -29823,6 +29823,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1050 withdrawability-ratio trap (sequence 2026-12-25cl slice 5)
+
+**What.** `withdrawabilityRatio({name?, op, withdrawabilityfigures?, probe?})`
+durable named configure/query/status, exact Withdrawability ratio for withdrawabilityfigures parameters (withdrawable items over total items, with withdrawn items over those total items) over configured withdrawabilityfigures (withdrawabilityratio/withdrawableitems/totalitems/withdrawnitems journaled, withdrawabilityratio exact, bad withdrawabilityfigures refused named) so an agent states a Withdrawability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`withdrawability-ratio-configured` / `withdrawability-ratio-queried`
+/ `withdrawability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure withdrawabilityfigures: [890, 1000, 630] journaling
+withdrawabilityratio:0.890000|withdrawableitems:890.000000|totalitems:1000.000000|withdrawnitems:630.000000
+and withdrawntototal=0.630000; query probe 1 returns withdrawabilityratio 0.890000 exact (bad
+withdrawabilityfigures, bad probe refused; query before
+configure refused). Status reports the withdrawabilityratio/withdrawntototal or
+empty. Config carries withdrawabilityfigures/result/withdrawntototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts withdrawability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WithdrawabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-withdrawability-ratio.ts`, section `withdrawability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
