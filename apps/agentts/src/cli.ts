@@ -1529,6 +1529,7 @@ function usage(): never {
   agentts examinability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (examinability-ratio trap, sequence 2026-12-25cp slice 3: list a run's journaled examinability-ratio records — workflows examinabilityRatio({name?, op, examinabilityfigures?, probe?}) durable named configure/query/status, exact Examinability ratio for examinabilityfigures parameters (examinable items over total items, with examined items over those total items) over configured examinabilityfigures (examinabilityratio/examinableitems/totalitems/examineditems journaled, examinabilityratio exact, bad examinabilityfigures refused named) so an agent states a Examinability ratio of seventy eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts detectability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (detectability-ratio trap, sequence 2026-12-25cp slice 4: list a run's journaled detectability-ratio records — workflows detectabilityRatio({name?, op, detectabilityfigures?, probe?}) durable named configure/query/status, exact Detectability ratio for detectabilityfigures parameters (detectable items over total items, with detected items over those total items) over configured detectabilityfigures (detectabilityratio/detectableitems/totalitems/detecteditems journaled, detectabilityratio exact, bad detectabilityfigures refused named) so an agent states a Detectability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts measurability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (measurability-ratio trap, sequence 2026-12-25cp slice 5: list a run's journaled measurability-ratio records — workflows measurabilityRatio({name?, op, measurabilityfigures?, probe?}) durable named configure/query/status, exact Measurability ratio for measurabilityfigures parameters (measurable items over total items, with measured items over those total items) over configured measurabilityfigures (measurabilityratio/measurableitems/totalitems/measureditems journaled, measurabilityratio exact, bad measurabilityfigures refused named) so an agent states a Measurability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts quantifiability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (quantifiability-ratio trap, sequence 2026-12-25cp slice 6: list a run's journaled quantifiability-ratio records — workflows quantifiabilityRatio({name?, op, quantifiabilityfigures?, probe?}) durable named configure/query/status, exact Quantifiability ratio for quantifiabilityfigures parameters (quantifiable items over total items, with quantified items over those total items) over configured quantifiabilityfigures (quantifiabilityratio/quantifiableitems/totalitems/quantifieditems journaled, quantifiabilityratio exact, bad quantifiabilityfigures refused named) so an agent states a Quantifiability ratio of sixty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -51336,6 +51337,54 @@ async function cmdMeasurabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Quantifiability ratio list (sequence 2026-12-25cp slice 6):
+ * a run's journaled quantifiability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdQuantifiabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`quantifiability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listQuantifiabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "quantifiability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no quantifiability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`quantifiability-ratio "${e.name}" ${e.op} ${e.quantifiabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -55615,6 +55664,8 @@ async function main(): Promise<number> {
         return await cmdDetectabilityRatio(args);
       case "measurability-ratio":
         return await cmdMeasurabilityRatio(args);
+      case "quantifiability-ratio":
+        return await cmdQuantifiabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
