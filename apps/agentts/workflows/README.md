@@ -31623,6 +31623,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1122 deaccessionability-ratio trap (sequence 2026-12-25cv slice 7)
+
+**What.** `deaccessionabilityRatio({name?, op, deaccessionabilityfigures?, probe?})`
+durable named configure/query/status, exact Deaccessionability ratio for deaccessionabilityfigures parameters (deaccessionable items over total items, with deaccessioned items over those total items) over configured deaccessionabilityfigures (deaccessionabilityratio/deaccessionableitems/totalitems/deaccessioneditems journaled, deaccessionabilityratio exact, bad deaccessionabilityfigures refused named) so an agent states a Deaccessionability ratio of fifty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`deaccessionability-ratio-configured` / `deaccessionability-ratio-queried`
+/ `deaccessionability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure deaccessionabilityfigures: [530, 1000, 210] journaling
+deaccessionabilityratio:0.530000|deaccessionableitems:530.000000|totalitems:1000.000000|deaccessioneditems:210.000000
+and deaccessionedtototal=0.210000; query probe 1 returns deaccessionabilityratio 0.530000 exact (bad
+deaccessionabilityfigures, bad probe refused; query before
+configure refused). Status reports the deaccessionabilityratio/deaccessionedtototal or
+empty. Config carries deaccessionabilityfigures/result/deaccessionedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts deaccessionability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DeaccessionabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-deaccessionability-ratio.ts`, section `deaccessionability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
