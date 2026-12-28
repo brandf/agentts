@@ -9727,6 +9727,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "scrutinizability-ratio",
+   "file": "tests/test-scrutinizability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "scrutinizability-ratio trap suite (sequence 2026-12-25cp slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
