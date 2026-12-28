@@ -9853,6 +9853,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "reportability-ratio",
+   "file": "tests/test-reportability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "reportability-ratio trap suite (sequence 2026-12-25cr slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
