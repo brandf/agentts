@@ -10744,6 +10744,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "smokeability-ratio",
+   "file": "tests/test-smokeability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "smokeability-ratio trap suite (sequence 2026-12-25df slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

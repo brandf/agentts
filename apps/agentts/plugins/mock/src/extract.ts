@@ -1205,6 +1205,7 @@ export const WRAPPER_NAMES = new Set([
   "pressurecookabilityRatio",
   "slowcookabilityRatio",
   "sousvidabilityRatio",
+  "smokeabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2336,6 +2337,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   pressurecookabilityRatio: ["PressurecookabilityRatioSpec", "PressurecookabilityRatioResult"],
   slowcookabilityRatio: ["SlowcookabilityRatioSpec", "SlowcookabilityRatioResult"],
   sousvidabilityRatio: ["SousvidabilityRatioSpec", "SousvidabilityRatioResult"],
+  smokeabilityRatio: ["SmokeabilityRatioSpec", "SmokeabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
