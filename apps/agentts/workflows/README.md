@@ -30573,6 +30573,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1080 benchmarkability-ratio trap (sequence 2026-12-25cp slice 7)
+
+**What.** `benchmarkabilityRatio({name?, op, benchmarkabilityfigures?, probe?})`
+durable named configure/query/status, exact Benchmarkability ratio for benchmarkabilityfigures parameters (benchmarkable items over total items, with benchmarked items over those total items) over configured benchmarkabilityfigures (benchmarkabilityratio/benchmarkableitems/totalitems/benchmarkeditems journaled, benchmarkabilityratio exact, bad benchmarkabilityfigures refused named) so an agent states a Benchmarkability ratio of eighty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`benchmarkability-ratio-configured` / `benchmarkability-ratio-queried`
+/ `benchmarkability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure benchmarkabilityfigures: [810, 1000, 540] journaling
+benchmarkabilityratio:0.810000|benchmarkableitems:810.000000|totalitems:1000.000000|benchmarkeditems:540.000000
+and benchmarkedtototal=0.540000; query probe 1 returns benchmarkabilityratio 0.810000 exact (bad
+benchmarkabilityfigures, bad probe refused; query before
+configure refused). Status reports the benchmarkabilityratio/benchmarkedtototal or
+empty. Config carries benchmarkabilityfigures/result/benchmarkedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts benchmarkability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BenchmarkabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-benchmarkability-ratio.ts`, section `benchmarkability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

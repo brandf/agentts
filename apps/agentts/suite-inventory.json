@@ -9772,6 +9772,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "benchmarkability-ratio",
+   "file": "tests/test-benchmarkability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "benchmarkability-ratio trap suite (sequence 2026-12-25cp slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
