@@ -35023,6 +35023,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1258 downside-risk-adjusted-return trap (sequence 2026-12-29e (PM) slice 3)
+
+**What.** `downsideRiskAdjustedReturn({name?, op, downsideadjfigures?, probe?})`
+durable named configure/query/status, exact Downside-risk-adjusted return for downsideadjfigures parameters (excess return, downside deviation) over configured downsideadjfigures (downsideadj|excessreturn|downsidedeviation|downsideadjspread journaled, downsideadj exact, bad downsideadjfigures refused named) so an agent states a downside-risk-adjusted return of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`downside-risk-adjusted-return-configured` / `downside-risk-adjusted-return-queried`
+/ `downside-risk-adjusted-return-status`; a SIGKILL replay returns the stored result
+exactly once). Configure downsideadjfigures: [0.18, 0.09] journaling
+downsideadj:2.000000|excessreturn:0.180000|downsidedeviation:0.090000|downsideadjspread:0.090000
+and downsideadjspread=0.090000; query probe 1 returns downsideadj 2.000000 exact (bad
+downsideadjfigures, bad probe refused; query before
+configure refused). Status reports the downsideadj/downsideadjspread or
+empty. Config carries downsideadjfigures/result/downsideadjspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts downside-risk-adjusted-return list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DownsideRiskAdjustedReturnRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-downside-risk-adjusted-return.ts`, section `downside-risk-adjusted-return`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
