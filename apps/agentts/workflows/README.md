@@ -34423,6 +34423,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1234 peg-ratio trap (sequence 2026-12-29 (PM) slice 7)
+
+**What.** `pegRatio({name?, op, pegfigures?, probe?})`
+durable named configure/query/status, exact PEG ratio for pegfigures parameters (price, earnings per share, growth percent; substituted for calmar-ratio, already present) over configured pegfigures (pegratio/priceearnings/growthpercent/price journaled, pegratio exact, bad pegfigures refused named) so an agent states a PEG ratio of one point five, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`peg-ratio-configured` / `peg-ratio-queried`
+/ `peg-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure pegfigures: [60, 2, 20] journaling
+pegratio:1.500000|priceearnings:30.000000|growthpercent:20.000000|price:60.000000
+and earningsyield=0.033333; query probe 1 returns pegratio 1.500000 exact (bad
+pegfigures, bad probe refused; query before
+configure refused). Status reports the pegratio/earningsyield or
+empty. Config carries pegfigures/result/earningsyield= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts peg-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PegRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-peg-ratio.ts`, section `peg-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
