@@ -1216,6 +1216,7 @@ import {
   resolveSlicabilityRatioTrap,
   resolveDiceabilityRatioTrap,
   resolveGrateabilityRatioTrap,
+  resolvePeelabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -36121,6 +36122,30 @@ export class Host {
       }));
   }
 
+  /** Queryable peelability-ratio (sequence 2026-12-25di slice 7):
+   * journaled peelability-ratio-configured, peelability-ratio-queried, peelability-ratio-status records, optionally filtered by name. */
+  listPeelabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`peelability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`peelability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["peelability-ratio-configured", "peelability-ratio-queried", "peelability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        peelabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -44819,6 +44844,11 @@ export class Host {
         // Grateability ratio trap (sequence 2026-12-25di slice 6):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveGrateabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "peelabilityRatio": {
+        // Peelability ratio trap (sequence 2026-12-25di slice 7):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolvePeelabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
