@@ -1296,6 +1296,7 @@ export const WRAPPER_NAMES = new Set([
   "expectedShortfallDrawdown",
   "tailRatio",
   "expectedTailLoss",
+  "lossFrequency",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2518,6 +2519,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   expectedShortfallDrawdown: ["ExpectedShortfallDrawdownSpec", "ExpectedShortfallDrawdownResult"],
   tailRatio: ["TailRatioSpec", "TailRatioResult"],
   expectedTailLoss: ["ExpectedTailLossSpec", "ExpectedTailLossResult"],
+  lossFrequency: ["LossFrequencySpec", "LossFrequencyResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

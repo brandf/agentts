@@ -1414,6 +1414,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-expected-shortfall-drawdown.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-tail-ratio.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-expected-tail-loss.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-loss-frequency.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

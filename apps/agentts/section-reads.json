@@ -3424,6 +3424,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-loss-control-ratio.ts"
     ],
+    "loss-frequency": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-loss-frequency.ts"
+    ],
     "loss-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-loss-ratio.ts"
@@ -15541,6 +15545,18 @@
       "unresolved path segments: queue.json"
     ],
     "loss-control-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "loss-frequency": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

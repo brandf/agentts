@@ -35548,6 +35548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1279 loss-frequency trap (sequence 2026-12-29h (PM) slice 3)
+
+**What.** `lossFrequency({name?, op, lossfreqfigures?, probe?})`
+durable named configure/query/status, exact Loss frequency for lossfreqfigures parameters (loss observations, total observations) over configured lossfreqfigures (lossfrequency|losscount|totalcount|gaincount journaled, lossfrequency exact, bad lossfreqfigures refused named) so an agent states a loss frequency of zero point two five, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`loss-frequency-configured` / `loss-frequency-queried`
+/ `loss-frequency-status`; a SIGKILL replay returns the stored result
+exactly once). Configure lossfreqfigures: [30, 120] journaling
+lossfrequency:0.250000|losscount:30.000000|totalcount:120.000000|gaincount:90.000000
+and gaincount=90.000000; query probe 1 returns lossfrequency 0.250000 exact (bad
+lossfreqfigures, bad probe refused; query before
+configure refused). Status reports the lossfrequency/gaincount or
+empty. Config carries lossfreqfigures/result/gaincount= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts loss-frequency list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LossFrequencyRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-loss-frequency.ts`, section `loss-frequency`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
