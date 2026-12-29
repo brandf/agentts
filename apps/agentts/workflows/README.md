@@ -35798,6 +35798,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1289 skewness-adjusted-var trap (sequence 2026-12-29i (PM) slice 6)
+
+**What.** `skewnessAdjustedVar({name?, op, skewvarfigures?, probe?})`
+durable named configure/query/status, exact Skewness-adjusted VaR for skewvarfigures parameters (skew loss sum, scenarios) over configured skewvarfigures (skewnessadjustedvar|skewlosssum|scenarios|skewspread journaled, skewnessadjustedvar exact, bad skewvarfigures refused named) so an agent states a skewness-adjusted VaR of zero point one five, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`skewness-adjusted-var-configured` / `skewness-adjusted-var-queried`
+/ `skewness-adjusted-var-status`; a SIGKILL replay returns the stored result
+exactly once). Configure skewvarfigures: [0.75, 5] journaling
+skewnessadjustedvar:0.150000|skewlosssum:0.750000|scenarios:5.000000|skewspread:0.600000
+and skewspread=0.600000; query probe 1 returns skewnessadjustedvar 0.150000 exact (bad
+skewvarfigures, bad probe refused; query before
+configure refused). Status reports the skewnessadjustedvar/skewspread or
+empty. Config carries skewvarfigures/result/skewspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts skewness-adjusted-var list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SkewnessAdjustedVarRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-skewness-adjusted-var.ts`, section `skewness-adjusted-var`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

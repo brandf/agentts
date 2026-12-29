@@ -11653,6 +11653,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "skewness-adjusted-var",
+   "file": "tests/test-skewness-adjusted-var.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "skewness-adjusted-var trap suite (sequence 2026-12-29i (PM) slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
