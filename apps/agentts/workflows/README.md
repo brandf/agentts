@@ -34673,6 +34673,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1244 kappa-3-ratio trap (sequence 2026-12-29c (PM) slice 3)
+
+**What.** `kappa3Ratio({name?, op, kappa3figures?, probe?})`
+durable named configure/query/status, exact Kappa-3 ratio for kappa3figures parameters (excess return over threshold, third lower partial moment) over configured kappa3figures (kappa3|excessreturn|lpm3|lpm3root journaled, kappa3 exact, bad kappa3figures refused named) so an agent states a kappa-3 ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kappa-3-ratio-configured` / `kappa-3-ratio-queried`
+/ `kappa-3-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure kappa3figures: [0.08, 0.000064] journaling
+kappa3:2.000000|excessreturn:0.080000|lpm3:0.000064|lpm3root:0.040000
+and lpm3root=0.040000; query probe 1 returns kappa3 2.000000 exact (bad
+kappa3figures, bad probe refused; query before
+configure refused). Status reports the kappa3/lpm3root or
+empty. Config carries kappa3figures/result/lpm3root= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kappa-3-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `Kappa3RatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kappa-3-ratio.ts`, section `kappa-3-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
