@@ -11347,6 +11347,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "omega-excess-return",
+   "file": "tests/test-omega-excess-return.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "omega-excess-return trap suite (sequence 2026-12-29d (PM) slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

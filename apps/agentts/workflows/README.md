@@ -34948,6 +34948,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1255 omega-excess-return trap (sequence 2026-12-29d (PM) slice 7)
+
+**What.** `omegaExcessReturn({name?, op, omegaexcessfigures?, probe?})`
+durable named configure/query/status, exact Omega excess return for omegaexcessfigures parameters (mean return, threshold return) over configured omegaexcessfigures (omegaexcess|meanreturn|threshold|excessmultiple journaled, omegaexcess exact, bad omegaexcessfigures refused named) so an agent states an Omega excess return of zero point zero eight, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`omega-excess-return-configured` / `omega-excess-return-queried`
+/ `omega-excess-return-status`; a SIGKILL replay returns the stored result
+exactly once). Configure omegaexcessfigures: [0.14, 0.06] journaling
+omegaexcess:0.080000|meanreturn:0.140000|threshold:0.060000|excessmultiple:2.333333
+and excessmultiple=2.333333; query probe 1 returns omegaexcess 0.080000 exact (bad
+omegaexcessfigures, bad probe refused; query before
+configure refused). Status reports the omegaexcess/excessmultiple or
+empty. Config carries omegaexcessfigures/result/excessmultiple= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts omega-excess-return list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `OmegaExcessReturnRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-omega-excess-return.ts`, section `omega-excess-return`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
