@@ -34898,6 +34898,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1253 sharpe-lpm-ratio trap (sequence 2026-12-29d (PM) slice 5)
+
+**What.** `sharpeLpmRatio({name?, op, sharpelpmfigures?, probe?})`
+durable named configure/query/status, exact Sharpe-LPM ratio for sharpelpmfigures parameters (excess return, second lower partial moment) over configured sharpelpmfigures (sharpelpm|excessreturn|lpmvariance|lpmroot journaled, sharpelpm exact, bad sharpelpmfigures refused named) so an agent states a Sharpe-LPM ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sharpe-lpm-ratio-configured` / `sharpe-lpm-ratio-queried`
+/ `sharpe-lpm-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure sharpelpmfigures: [0.12, 0.0036] journaling
+sharpelpm:2.000000|excessreturn:0.120000|lpmvariance:0.003600|lpmroot:0.060000
+and lpmroot=0.060000; query probe 1 returns sharpelpm 2.000000 exact (bad
+sharpelpmfigures, bad probe refused; query before
+configure refused). Status reports the sharpelpm/lpmroot or
+empty. Config carries sharpelpmfigures/result/lpmroot= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sharpe-lpm-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SharpeLpmRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sharpe-lpm-ratio.ts`, section `sharpe-lpm-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
