@@ -1253,6 +1253,7 @@ import {
   resolveGainLossRatioTrap,
   resolveProspectRatioTrap,
   resolveCerRatioTrap,
+  resolveUprRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -37046,6 +37047,30 @@ export class Host {
       }));
   }
 
+  /** Queryable upr-ratio (sequence 2026-12-29d (PM) slice 2):
+   * journaled upr-ratio-configured, upr-ratio-queried, upr-ratio-status records, optionally filtered by name. */
+  listUprRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`upr-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`upr-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["upr-ratio-configured", "upr-ratio-queried", "upr-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        uprRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -45929,6 +45954,11 @@ export class Host {
         // Certainty-equivalent ratio trap (sequence 2026-12-29d (PM) slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveCerRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "uprRatio": {
+        // Upside-potential ratio trap (sequence 2026-12-29d (PM) slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveUprRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

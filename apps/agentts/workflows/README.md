@@ -34823,6 +34823,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1250 upr-ratio trap (sequence 2026-12-29d (PM) slice 2)
+
+**What.** `uprRatio({name?, op, uprfigures?, probe?})`
+durable named configure/query/status, exact Upside-potential ratio for uprfigures parameters (upside potential above threshold, downside deviation) over configured uprfigures (uprratio|upsidepotential|downsidedeviation|uprspread journaled, uprratio exact, bad uprfigures refused named) so an agent states an upside-potential ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`upr-ratio-configured` / `upr-ratio-queried`
+/ `upr-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure uprfigures: [0.16, 0.08] journaling
+uprratio:2.000000|upsidepotential:0.160000|downsidedeviation:0.080000|uprspread:0.080000
+and uprspread=0.080000; query probe 1 returns uprratio 2.000000 exact (bad
+uprfigures, bad probe refused; query before
+configure refused). Status reports the uprratio/uprspread or
+empty. Config carries uprfigures/result/uprspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts upr-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `UprRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-upr-ratio.ts`, section `upr-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
