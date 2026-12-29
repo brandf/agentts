@@ -33623,6 +33623,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1202 freezedryability-ratio trap (sequence 2026-12-25dh slice 3)
+
+**What.** `freezedryabilityRatio({name?, op, freezedryabilityfigures?, probe?})`
+durable named configure/query/status, exact Freezedryability ratio for freezedryabilityfigures parameters (freezedryable items over total items, with freezedried items over those total items) over configured freezedryabilityfigures (freezedryabilityratio/freezedryableitems/totalitems/freezedrieditems journaled, freezedryabilityratio exact, bad freezedryabilityfigures refused named) so an agent states a Freezedryability ratio of sixty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`freezedryability-ratio-configured` / `freezedryability-ratio-queried`
+/ `freezedryability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure freezedryabilityfigures: [610, 1000, 280] journaling
+freezedryabilityratio:0.610000|freezedryableitems:610.000000|totalitems:1000.000000|freezedrieditems:280.000000
+and freezedriedtototal=0.280000; query probe 1 returns freezedryabilityratio 0.610000 exact (bad
+freezedryabilityfigures, bad probe refused; query before
+configure refused). Status reports the freezedryabilityratio/freezedriedtototal or
+empty. Config carries freezedryabilityfigures/result/freezedriedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts freezedryability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FreezedryabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-freezedryability-ratio.ts`, section `freezedryability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

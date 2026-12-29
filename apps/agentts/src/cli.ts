@@ -1652,6 +1652,7 @@ function usage(): never {
   agentts bottlingability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bottlingability-ratio trap, sequence 2026-12-25dg slice 7: list a run's journaled bottlingability-ratio records — workflows bottlingabilityRatio({name?, op, bottlingabilityfigures?, probe?}) durable named configure/query/status, exact Bottlingability ratio for bottlingabilityfigures parameters (bottleable items over total items, with bottled items over those total items) over configured bottlingabilityfigures (bottlingabilityratio/bottleableitems/totalitems/bottleditems journaled, bottlingabilityratio exact, bad bottlingabilityfigures refused named) so an agent states a Bottlingability ratio of ninety one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts jamability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (jamability-ratio trap, sequence 2026-12-25dh slice 1: list a run's journaled jamability-ratio records — workflows jamabilityRatio({name?, op, jamabilityfigures?, probe?}) durable named configure/query/status, exact Jamability ratio for jamabilityfigures parameters (jammable items over total items, with jammed items over those total items) over configured jamabilityfigures (jamabilityratio/jammableitems/totalitems/jammeditems journaled, jamabilityratio exact, bad jamabilityfigures refused named) so an agent states a Jamability ratio of seventy four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts jarringability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (jarringability-ratio trap, sequence 2026-12-25dh slice 2: list a run's journaled jarringability-ratio records — workflows jarringabilityRatio({name?, op, jarringabilityfigures?, probe?}) durable named configure/query/status, exact Jarringability ratio for jarringabilityfigures parameters (jarrable items over total items, with jarred items over those total items) over configured jarringabilityfigures (jarringabilityratio/jarrableitems/totalitems/jarreditems journaled, jarringabilityratio exact, bad jarringabilityfigures refused named) so an agent states a Jarringability ratio of eighty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts freezedryability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (freezedryability-ratio trap, sequence 2026-12-25dh slice 3: list a run's journaled freezedryability-ratio records — workflows freezedryabilityRatio({name?, op, freezedryabilityfigures?, probe?}) durable named configure/query/status, exact Freezedryability ratio for freezedryabilityfigures parameters (freezedryable items over total items, with freezedried items over those total items) over configured freezedryabilityfigures (freezedryabilityratio/freezedryableitems/totalitems/freezedrieditems journaled, freezedryabilityratio exact, bad freezedryabilityfigures refused named) so an agent states a Freezedryability ratio of sixty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -57363,6 +57364,54 @@ async function cmdJarringabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Freezedryability ratio list (sequence 2026-12-25dh slice 3):
+ * a run's journaled freezedryability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdFreezedryabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`freezedryability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listFreezedryabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "freezedryability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no freezedryability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`freezedryability-ratio "${e.name}" ${e.op} ${e.freezedryabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -61888,6 +61937,8 @@ async function main(): Promise<number> {
         return await cmdJamabilityRatio(args);
       case "jarringability-ratio":
         return await cmdJarringabilityRatio(args);
+      case "freezedryability-ratio":
+        return await cmdFreezedryabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
