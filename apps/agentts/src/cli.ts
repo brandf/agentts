@@ -1696,6 +1696,7 @@ function usage(): never {
   agentts conditional-sharpe-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (conditional-sharpe-ratio trap, sequence 2026-12-29c (PM) slice 2: list a run's journaled conditional-sharpe-ratio records — workflows conditionalSharpeRatio({name?, op, conditionalsharpefigures?, probe?}) durable named configure/query/status, exact Conditional Sharpe ratio for conditionalsharpefigures parameters (excess return, conditional value-at-risk) over configured conditionalsharpefigures (conditionalsharpe|excessreturn|conditionalvar|conditionalpremium journaled, conditionalsharpe exact, bad conditionalsharpefigures refused named) so an agent states a conditional Sharpe ratio of one point five, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts kappa-3-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kappa-3-ratio trap, sequence 2026-12-29c (PM) slice 3: list a run's journaled kappa-3-ratio records — workflows kappa3Ratio({name?, op, kappa3figures?, probe?}) durable named configure/query/status, exact Kappa-3 ratio for kappa3figures parameters (excess return over threshold, third lower partial moment) over configured kappa3figures (kappa3|excessreturn|lpm3|lpm3root journaled, kappa3 exact, bad kappa3figures refused named) so an agent states a kappa-3 ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts kappa-4-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kappa-4-ratio trap, sequence 2026-12-29c (PM) slice 4: list a run's journaled kappa-4-ratio records — workflows kappa4Ratio({name?, op, kappa4figures?, probe?}) durable named configure/query/status, exact Kappa-4 ratio for kappa4figures parameters (excess return over threshold, fourth lower partial moment) over configured kappa4figures (kappa4|excessreturn|lpm4|lpm4root journaled, kappa4 exact, bad kappa4figures refused named) so an agent states a kappa-4 ratio of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts sortino-satchell-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (sortino-satchell-ratio trap, sequence 2026-12-29c (PM) slice 5: list a run's journaled sortino-satchell-ratio records — workflows sortinoSatchellRatio({name?, op, sortinosatchellfigures?, probe?}) durable named configure/query/status, exact Sortino-Satchell ratio for sortinosatchellfigures parameters (excess return over minimum acceptable return, downside deviation) over configured sortinosatchellfigures (sortinosatchell|excessreturn|downsidedeviation|downsidevariance journaled, sortinosatchell exact, bad sortinosatchellfigures refused named) so an agent states a Sortino-Satchell ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -59519,6 +59520,54 @@ async function cmdKappa4Ratio(args: string[]): Promise<number> {
   }
 }
 
+/** Sortino-Satchell ratio list (sequence 2026-12-29c (PM) slice 5):
+ * a run's journaled sortino-satchell-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdSortinoSatchellRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`sortino-satchell-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSortinoSatchellRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "sortino-satchell-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no sortino-satchell-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`sortino-satchell-ratio "${e.name}" ${e.op} ${e.sortinoSatchellRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -64132,6 +64181,8 @@ async function main(): Promise<number> {
         return await cmdKappa3Ratio(args);
       case "kappa-4-ratio":
         return await cmdKappa4Ratio(args);
+      case "sortino-satchell-ratio":
+        return await cmdSortinoSatchellRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

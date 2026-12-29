@@ -1263,6 +1263,7 @@ export const WRAPPER_NAMES = new Set([
   "conditionalSharpeRatio",
   "kappa3Ratio",
   "kappa4Ratio",
+  "sortinoSatchellRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2452,6 +2453,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   conditionalSharpeRatio: ["ConditionalSharpeRatioSpec", "ConditionalSharpeRatioResult"],
   kappa3Ratio: ["Kappa3RatioSpec", "Kappa3RatioResult"],
   kappa4Ratio: ["Kappa4RatioSpec", "Kappa4RatioResult"],
+  sortinoSatchellRatio: ["SortinoSatchellRatioSpec", "SortinoSatchellRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

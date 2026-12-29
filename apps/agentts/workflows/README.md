@@ -34723,6 +34723,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1246 sortino-satchell-ratio trap (sequence 2026-12-29c (PM) slice 5)
+
+**What.** `sortinoSatchellRatio({name?, op, sortinosatchellfigures?, probe?})`
+durable named configure/query/status, exact Sortino-Satchell ratio for sortinosatchellfigures parameters (excess return over minimum acceptable return, downside deviation) over configured sortinosatchellfigures (sortinosatchell|excessreturn|downsidedeviation|downsidevariance journaled, sortinosatchell exact, bad sortinosatchellfigures refused named) so an agent states a Sortino-Satchell ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sortino-satchell-ratio-configured` / `sortino-satchell-ratio-queried`
+/ `sortino-satchell-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure sortinosatchellfigures: [0.1, 0.05] journaling
+sortinosatchell:2.000000|excessreturn:0.100000|downsidedeviation:0.050000|downsidevariance:0.002500
+and downsidevariance=0.002500; query probe 1 returns sortinosatchell 2.000000 exact (bad
+sortinosatchellfigures, bad probe refused; query before
+configure refused). Status reports the sortinosatchell/downsidevariance or
+empty. Config carries sortinosatchellfigures/result/downsidevariance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sortino-satchell-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SortinoSatchellRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sortino-satchell-ratio.ts`, section `sortino-satchell-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

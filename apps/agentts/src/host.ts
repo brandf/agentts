@@ -1249,6 +1249,7 @@ import {
   resolveConditionalSharpeRatioTrap,
   resolveKappa3RatioTrap,
   resolveKappa4RatioTrap,
+  resolveSortinoSatchellRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -36946,6 +36947,30 @@ export class Host {
       }));
   }
 
+  /** Queryable sortino-satchell-ratio (sequence 2026-12-29c (PM) slice 5):
+   * journaled sortino-satchell-ratio-configured, sortino-satchell-ratio-queried, sortino-satchell-ratio-status records, optionally filtered by name. */
+  listSortinoSatchellRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`sortino-satchell-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`sortino-satchell-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["sortino-satchell-ratio-configured", "sortino-satchell-ratio-queried", "sortino-satchell-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        sortinoSatchellRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -45809,6 +45834,11 @@ export class Host {
         // Kappa-4 ratio trap (sequence 2026-12-29c (PM) slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveKappa4RatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "sortinoSatchellRatio": {
+        // Sortino-Satchell ratio trap (sequence 2026-12-29c (PM) slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveSortinoSatchellRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
