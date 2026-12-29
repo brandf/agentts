@@ -11131,6 +11131,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "piotroski-f-score",
+   "file": "tests/test-piotroski-f-score.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "piotroski-f-score trap suite (sequence 2026-12-29 (PM) slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
