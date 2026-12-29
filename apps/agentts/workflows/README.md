@@ -35248,6 +35248,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1267 drawdown-duration trap (sequence 2026-12-29f (PM) slice 5)
+
+**What.** `drawdownDuration({name?, op, drawdowndurfigures?, probe?})`
+durable named configure/query/status, exact Drawdown duration for drawdowndurfigures parameters (peak-to-trough days, trough-to-recovery days) over configured drawdowndurfigures (drawdownduration|declinedays|recoverydays|durationratio journaled, drawdownduration exact, bad drawdowndurfigures refused named) so an agent states a drawdown duration of seventy five days, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`drawdown-duration-configured` / `drawdown-duration-queried`
+/ `drawdown-duration-status`; a SIGKILL replay returns the stored result
+exactly once). Configure drawdowndurfigures: [30, 45] journaling
+drawdownduration:75.000000|declinedays:30.000000|recoverydays:45.000000|durationratio:1.500000
+and durationratio=1.500000; query probe 1 returns drawdownduration 75.000000 exact (bad
+drawdowndurfigures, bad probe refused; query before
+configure refused). Status reports the drawdownduration/durationratio or
+empty. Config carries drawdowndurfigures/result/durationratio= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts drawdown-duration list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DrawdownDurationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-drawdown-duration.ts`, section `drawdown-duration`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
