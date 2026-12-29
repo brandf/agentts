@@ -34173,6 +34173,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1224 put-call-parity trap (sequence 2026-12-28 (PM) slice 4)
+
+**What.** `putCallParity({name?, op, parityfigures?, probe?})`
+durable named configure/query/status, exact put-call parity deviation for parityfigures parameters (call price, put price, spot, strike, risk-free rate, years to expiry) over configured parityfigures (paritydeviation/callprice/putprice/spot journaled, paritydeviation exact, bad parityfigures refused named) so an agent states a parity deviation of about three tenths of a cent on quoted option prices, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`put-call-parity-configured` / `put-call-parity-queried`
+/ `put-call-parity-status`; a SIGKILL replay returns the stored result
+exactly once). Configure parityfigures: [10.45, 5.57, 100, 100, 0.05, 1] journaling
+paritydeviation:0.002942|callprice:10.450000|putprice:5.570000|spot:100.000000
+and discountedstrike=95.122942; query probe 1 returns paritydeviation 0.002942 exact (bad
+parityfigures, bad probe refused; query before
+configure refused). Status reports the paritydeviation/discountedstrike or
+empty. Config carries parityfigures/result/discountedstrike= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts put-call-parity list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PutCallParityRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-put-call-parity.ts`, section `put-call-parity`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
