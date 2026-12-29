@@ -34223,6 +34223,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1226 value-at-risk-parametric trap (sequence 2026-12-28 (PM) slice 6)
+
+**What.** `valueAtRiskParametric({name?, op, varfigures?, probe?})`
+durable named configure/query/status, exact parametric value at risk for varfigures parameters (portfolio value, daily mean return, daily volatility, z score, horizon days) over configured varfigures (valueatrisk/portfoliovalue/zscore/horizondays journaled, valueatrisk exact, bad varfigures refused named) so an agent states a ninety five percent ten day value at risk of about ninety four hundred on a hundred thousand portfolio, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`value-at-risk-parametric-configured` / `value-at-risk-parametric-queried`
+/ `value-at-risk-parametric-status`; a SIGKILL replay returns the stored result
+exactly once). Configure varfigures: [100000, 0.001, 0.02, 1.645, 10] journaling
+valueatrisk:9403.893502|portfoliovalue:100000.000000|zscore:1.645000|horizondays:10.000000
+and varfraction=0.094039; query probe 1 returns valueatrisk 9403.893502 exact (bad
+varfigures, bad probe refused; query before
+configure refused). Status reports the valueatrisk/varfraction or
+empty. Config carries varfigures/result/varfraction= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts value-at-risk-parametric list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ValueAtRiskParametricRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-value-at-risk-parametric.ts`, section `value-at-risk-parametric`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

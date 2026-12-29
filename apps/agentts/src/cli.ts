@@ -1676,6 +1676,7 @@ function usage(): never {
   agentts black-76-call list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (black-76-call trap, sequence 2026-12-28 (PM) slice 3: list a run's journaled black-76-call records — workflows black76Call({name?, op, black76figures?, probe?}) durable named configure/query/status, exact Black-76 futures call price for black76figures parameters (forward, strike, years to expiry, risk-free rate, volatility; substituted for black-scholes-call, already present as black-scholes-option) over configured black76figures (callprice/done/dtwo/forward journaled, callprice exact, bad black76figures refused named, negative volatility refused) so an agent states a call price of about seven fifty eight on an at-the-money future, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts put-call-parity list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (put-call-parity trap, sequence 2026-12-28 (PM) slice 4: list a run's journaled put-call-parity records — workflows putCallParity({name?, op, parityfigures?, probe?}) durable named configure/query/status, exact put-call parity deviation for parityfigures parameters (call price, put price, spot, strike, risk-free rate, years to expiry) over configured parityfigures (paritydeviation/callprice/putprice/spot journaled, paritydeviation exact, bad parityfigures refused named) so an agent states a parity deviation of about three tenths of a cent on quoted option prices, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts pollaczek-khinchine-waiting list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (pollaczek-khinchine-waiting trap, sequence 2026-12-28 (PM) slice 5: list a run's journaled pollaczek-khinchine-waiting records — workflows pollaczekKhinchineWaiting({name?, op, pkfigures?, probe?}) durable named configure/query/status, exact Pollaczek-Khinchine M/G/1 mean queue wait for pkfigures parameters (arrival rate, mean service time, service second moment; substituted for sharpe-ratio, already present) over configured pkfigures (meanwait/arrivalrate/meanservice/secondmoment journaled, meanwait exact, bad pkfigures refused named) so an agent states a mean wait of four time units at eighty percent utilization, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts value-at-risk-parametric list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (value-at-risk-parametric trap, sequence 2026-12-28 (PM) slice 6: list a run's journaled value-at-risk-parametric records — workflows valueAtRiskParametric({name?, op, varfigures?, probe?}) durable named configure/query/status, exact parametric value at risk for varfigures parameters (portfolio value, daily mean return, daily volatility, z score, horizon days) over configured varfigures (valueatrisk/portfoliovalue/zscore/horizondays journaled, valueatrisk exact, bad varfigures refused named) so an agent states a ninety five percent ten day value at risk of about ninety four hundred on a hundred thousand portfolio, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -58539,6 +58540,54 @@ async function cmdPollaczekKhinchineWaiting(args: string[]): Promise<number> {
   }
 }
 
+/** Value at risk parametric list (sequence 2026-12-28 (PM) slice 6):
+ * a run's journaled value-at-risk-parametric records. Flag
+ * discipline matches lineage. */
+async function cmdValueAtRiskParametric(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`value-at-risk-parametric refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listValueAtRiskParametric(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "value-at-risk-parametric": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no value-at-risk-parametric for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`value-at-risk-parametric "${e.name}" ${e.op} ${e.valueAtRiskParametricStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -63112,6 +63161,8 @@ async function main(): Promise<number> {
         return await cmdPutCallParity(args);
       case "pollaczek-khinchine-waiting":
         return await cmdPollaczekKhinchineWaiting(args);
+      case "value-at-risk-parametric":
+        return await cmdValueAtRiskParametric(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
