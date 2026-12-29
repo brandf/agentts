@@ -11032,6 +11032,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "blendability-ratio",
+   "file": "tests/test-blendability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "blendability-ratio trap suite (sequence 2026-12-25dj slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
