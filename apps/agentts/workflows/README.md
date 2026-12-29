@@ -33573,6 +33573,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1200 jamability-ratio trap (sequence 2026-12-25dh slice 1)
+
+**What.** `jamabilityRatio({name?, op, jamabilityfigures?, probe?})`
+durable named configure/query/status, exact Jamability ratio for jamabilityfigures parameters (jammable items over total items, with jammed items over those total items) over configured jamabilityfigures (jamabilityratio/jammableitems/totalitems/jammeditems journaled, jamabilityratio exact, bad jamabilityfigures refused named) so an agent states a Jamability ratio of seventy four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`jamability-ratio-configured` / `jamability-ratio-queried`
+/ `jamability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure jamabilityfigures: [740, 1000, 410] journaling
+jamabilityratio:0.740000|jammableitems:740.000000|totalitems:1000.000000|jammeditems:410.000000
+and jammedtototal=0.410000; query probe 1 returns jamabilityratio 0.740000 exact (bad
+jamabilityfigures, bad probe refused; query before
+configure refused). Status reports the jamabilityratio/jammedtototal or
+empty. Config carries jamabilityfigures/result/jammedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts jamability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `JamabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-jamability-ratio.ts`, section `jamability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

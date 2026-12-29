@@ -2768,6 +2768,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-jackknife-richness.ts"
     ],
+    "jamability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-jamability-ratio.ts"
+    ],
     "jarque-bera": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-jarque-bera.ts"
@@ -13747,6 +13751,18 @@
       "unresolved path segments: queue.json"
     ],
     "jackknife-richness": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "jamability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
