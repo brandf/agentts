@@ -11077,6 +11077,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "pollaczek-khinchine-waiting",
+   "file": "tests/test-pollaczek-khinchine-waiting.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "pollaczek-khinchine-waiting trap suite (sequence 2026-12-28 (PM) slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

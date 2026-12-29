@@ -34198,6 +34198,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1225 pollaczek-khinchine-waiting trap (sequence 2026-12-28 (PM) slice 5)
+
+**What.** `pollaczekKhinchineWaiting({name?, op, pkfigures?, probe?})`
+durable named configure/query/status, exact Pollaczek-Khinchine M/G/1 mean queue wait for pkfigures parameters (arrival rate, mean service time, service second moment; substituted for sharpe-ratio, already present) over configured pkfigures (meanwait/arrivalrate/meanservice/secondmoment journaled, meanwait exact, bad pkfigures refused named) so an agent states a mean wait of four time units at eighty percent utilization, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`pollaczek-khinchine-waiting-configured` / `pollaczek-khinchine-waiting-queried`
+/ `pollaczek-khinchine-waiting-status`; a SIGKILL replay returns the stored result
+exactly once). Configure pkfigures: [0.8, 1, 2] journaling
+meanwait:4.000000|arrivalrate:0.800000|meanservice:1.000000|secondmoment:2.000000
+and utilization=0.800000; query probe 1 returns meanwait 4.000000 exact (bad
+pkfigures, bad probe refused; query before
+configure refused). Status reports the meanwait/utilization or
+empty. Config carries pkfigures/result/utilization= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts pollaczek-khinchine-waiting list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PollaczekKhinchineWaitingRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pollaczek-khinchine-waiting.ts`, section `pollaczek-khinchine-waiting`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

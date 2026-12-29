@@ -1360,6 +1360,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-kingman-waiting-approximation.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-black-76-call.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-put-call-parity.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-pollaczek-khinchine-waiting.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
