@@ -11554,6 +11554,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "expected-tail-loss",
+   "file": "tests/test-expected-tail-loss.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "expected-tail-loss trap suite (sequence 2026-12-29h (PM) slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

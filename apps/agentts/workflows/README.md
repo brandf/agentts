@@ -35523,6 +35523,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1278 expected-tail-loss trap (sequence 2026-12-29h (PM) slice 2)
+
+**What.** `expectedTailLoss({name?, op, etlfigures?, probe?})`
+durable named configure/query/status, exact Expected tail loss for etlfigures parameters (tail loss sum, tail observations) over configured etlfigures (expectedtailloss|taillosssum|tailcount|tailspread journaled, expectedtailloss exact, bad etlfigures refused named) so an agent states an expected tail loss of zero point one two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`expected-tail-loss-configured` / `expected-tail-loss-queried`
+/ `expected-tail-loss-status`; a SIGKILL replay returns the stored result
+exactly once). Configure etlfigures: [0.36, 3] journaling
+expectedtailloss:0.120000|taillosssum:0.360000|tailcount:3.000000|tailspread:0.240000
+and tailspread=0.240000; query probe 1 returns expectedtailloss 0.120000 exact (bad
+etlfigures, bad probe refused; query before
+configure refused). Status reports the expectedtailloss/tailspread or
+empty. Config carries etlfigures/result/tailspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts expected-tail-loss list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ExpectedTailLossRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-expected-tail-loss.ts`, section `expected-tail-loss`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
