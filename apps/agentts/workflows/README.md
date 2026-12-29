@@ -35673,6 +35673,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1284 cornish-fisher-var trap (sequence 2026-12-29i (PM) slice 1)
+
+**What.** `cornishFisherVar({name?, op, cfvarfigures?, probe?})`
+durable named configure/query/status, exact Cornish-Fisher VaR for cfvarfigures parameters (tail loss sum, tail scenarios) over configured cfvarfigures (cornishfishervar|taillosssum|tailscenarios|cfvarspread journaled, cornishfishervar exact, bad cfvarfigures refused named) so an agent states a Cornish-Fisher VaR of zero point one eight, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cornish-fisher-var-configured` / `cornish-fisher-var-queried`
+/ `cornish-fisher-var-status`; a SIGKILL replay returns the stored result
+exactly once). Configure cfvarfigures: [0.54, 3] journaling
+cornishfishervar:0.180000|taillosssum:0.540000|tailscenarios:3.000000|cfvarspread:0.360000
+and cfvarspread=0.360000; query probe 1 returns cornishfishervar 0.180000 exact (bad
+cfvarfigures, bad probe refused; query before
+configure refused). Status reports the cornishfishervar/cfvarspread or
+empty. Config carries cfvarfigures/result/cfvarspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cornish-fisher-var list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CornishFisherVarRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cornish-fisher-var.ts`, section `cornish-fisher-var`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

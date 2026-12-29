@@ -11608,6 +11608,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cornish-fisher-var",
+   "file": "tests/test-cornish-fisher-var.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cornish-fisher-var trap suite (sequence 2026-12-29i (PM) slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

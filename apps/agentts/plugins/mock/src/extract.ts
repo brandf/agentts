@@ -1301,6 +1301,7 @@ export const WRAPPER_NAMES = new Set([
   "downsideFrequency",
   "drawdownVolatility",
   "tailGainLossRatio",
+  "cornishFisherVar",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2528,6 +2529,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   downsideFrequency: ["DownsideFrequencySpec", "DownsideFrequencyResult"],
   drawdownVolatility: ["DrawdownVolatilitySpec", "DrawdownVolatilityResult"],
   tailGainLossRatio: ["TailGainLossRatioSpec", "TailGainLossRatioResult"],
+  cornishFisherVar: ["CornishFisherVarSpec", "CornishFisherVarResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
