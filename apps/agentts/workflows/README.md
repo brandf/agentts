@@ -34098,6 +34098,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1221 erlang-c-waiting trap (sequence 2026-12-28 (PM) slice 1)
+
+**What.** `erlangCWaiting({name?, op, erlangcfigures?, probe?})`
+durable named configure/query/status, exact Erlang C wait probability for erlangcfigures parameters (servers, offered load in erlangs, service rate per server) over configured erlangcfigures (waitprobability/servers/offeredload/expectedwait journaled, waitprobability exact, bad erlangcfigures refused named) so an agent states a wait probability of about twenty four percent for five servers at three erlangs, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`erlang-c-waiting-configured` / `erlang-c-waiting-queried`
+/ `erlang-c-waiting-status`; a SIGKILL replay returns the stored result
+exactly once). Configure erlangcfigures: [5, 3, 2] journaling
+waitprobability:0.236152|servers:5.000000|offeredload:3.000000|expectedwait:0.059038
+and utilization=0.600000; query probe 1 returns waitprobability 0.236152 exact (bad
+erlangcfigures, bad probe refused; query before
+configure refused). Status reports the waitprobability/utilization or
+empty. Config carries erlangcfigures/result/utilization= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts erlang-c-waiting list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ErlangCWaitingRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-erlang-c-waiting.ts`, section `erlang-c-waiting`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
