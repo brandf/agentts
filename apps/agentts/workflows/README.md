@@ -34548,6 +34548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1239 probabilistic-sharpe-ratio trap (sequence 2026-12-29b (PM) slice 5)
+
+**What.** `probabilisticSharpeRatio({name?, op, psrfigures?, probe?})`
+durable named configure/query/status, exact probabilistic Sharpe ratio (normal CDF of the skew/kurtosis-corrected Sharpe z statistic) for psrfigures parameters (Sharpe ratio, benchmark Sharpe, observations, skewness, kurtosis) over configured psrfigures (psr/sharpe/benchmark/observations journaled, psr exact, bad psrfigures refused named) so an agent states a probabilistic Sharpe ratio of about eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`probabilistic-sharpe-ratio-configured` / `probabilistic-sharpe-ratio-queried`
+/ `probabilistic-sharpe-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure psrfigures: [1, 0.5, 5, 1, 5] journaling
+psr:0.841345|sharpe:1.000000|benchmark:0.500000|observations:5.000000
+and zstatistic=1.000000; query probe 1 returns psr 0.841345 exact (bad
+psrfigures, bad probe refused; query before
+configure refused). Status reports the psr/zstatistic or
+empty. Config carries psrfigures/result/zstatistic= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts probabilistic-sharpe-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ProbabilisticSharpeRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-probabilistic-sharpe-ratio.ts`, section `probabilistic-sharpe-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

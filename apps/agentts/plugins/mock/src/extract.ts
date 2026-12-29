@@ -1256,6 +1256,7 @@ export const WRAPPER_NAMES = new Set([
   "bernardoLedoitRatio",
   "stutzerIndex",
   "adjustedSharpePeizerWhite",
+  "probabilisticSharpeRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2438,6 +2439,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   bernardoLedoitRatio: ["BernardoLedoitRatioSpec", "BernardoLedoitRatioResult"],
   stutzerIndex: ["StutzerIndexSpec", "StutzerIndexResult"],
   adjustedSharpePeizerWhite: ["AdjustedSharpePeizerWhiteSpec", "AdjustedSharpePeizerWhiteResult"],
+  probabilisticSharpeRatio: ["ProbabilisticSharpeRatioSpec", "ProbabilisticSharpeRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

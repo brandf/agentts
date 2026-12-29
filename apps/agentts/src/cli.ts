@@ -1689,6 +1689,7 @@ function usage(): never {
   agentts bernardo-ledoit-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bernardo-ledoit-ratio trap, sequence 2026-12-29b (PM) slice 2: list a run's journaled bernardo-ledoit-ratio records — workflows bernardoLedoitRatio({name?, op, bernardofigures?, probe?}) durable named configure/query/status, exact Bernardo-Ledoit gain/loss ratio for bernardofigures parameters (expected gain above threshold, expected loss below threshold) over configured bernardofigures (bernardoratio/expectedgain/expectedloss/totalexpectation journaled, bernardoratio exact, bad bernardofigures refused named) so an agent states a Bernardo-Ledoit ratio of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts stutzer-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (stutzer-index trap, sequence 2026-12-29b (PM) slice 3: list a run's journaled stutzer-index records — workflows stutzerIndex({name?, op, stutzerfigures?, probe?}) durable named configure/query/status, exact Stutzer decay-rate index (half the squared Sharpe ratio for normal excess returns) for stutzerfigures parameters (mean excess return, variance) over configured stutzerfigures (stutzerindex/meanexcess/variance/sharpe journaled, stutzerindex exact, bad stutzerfigures refused named) so an agent states a Stutzer index of zero point zero eight, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts adjusted-sharpe-peizer-white list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (adjusted-sharpe-peizer-white trap, sequence 2026-12-29b (PM) slice 4: list a run's journaled adjusted-sharpe-peizer-white records — workflows adjustedSharpePeizerWhite({name?, op, adjustedsharpefigures?, probe?}) durable named configure/query/status, exact Peizer-White skew/kurtosis-adjusted Sharpe ratio for adjustedsharpefigures parameters (Sharpe ratio, skewness, kurtosis) over configured adjustedsharpefigures (adjustedsharpe/sharpe/skewness/kurtosis journaled, adjustedsharpe exact, bad adjustedsharpefigures refused named) so an agent states an adjusted Sharpe of one point two one two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts probabilistic-sharpe-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (probabilistic-sharpe-ratio trap, sequence 2026-12-29b (PM) slice 5: list a run's journaled probabilistic-sharpe-ratio records — workflows probabilisticSharpeRatio({name?, op, psrfigures?, probe?}) durable named configure/query/status, exact probabilistic Sharpe ratio (normal CDF of the skew/kurtosis-corrected Sharpe z statistic) for psrfigures parameters (Sharpe ratio, benchmark Sharpe, observations, skewness, kurtosis) over configured psrfigures (psr/sharpe/benchmark/observations journaled, psr exact, bad psrfigures refused named) so an agent states a probabilistic Sharpe ratio of about eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -59176,6 +59177,54 @@ async function cmdAdjustedSharpePeizerWhite(args: string[]): Promise<number> {
   }
 }
 
+/** Probabilistic Sharpe ratio list (sequence 2026-12-29b (PM) slice 5):
+ * a run's journaled probabilistic-sharpe-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdProbabilisticSharpeRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`probabilistic-sharpe-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listProbabilisticSharpeRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "probabilistic-sharpe-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no probabilistic-sharpe-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`probabilistic-sharpe-ratio "${e.name}" ${e.op} ${e.probabilisticSharpeRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -63775,6 +63824,8 @@ async function main(): Promise<number> {
         return await cmdStutzerIndex(args);
       case "adjusted-sharpe-peizer-white":
         return await cmdAdjustedSharpePeizerWhite(args);
+      case "probabilistic-sharpe-ratio":
+        return await cmdProbabilisticSharpeRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

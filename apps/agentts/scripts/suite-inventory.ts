@@ -1374,6 +1374,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-bernardo-ledoit-ratio.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-stutzer-index.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-adjusted-sharpe-peizer-white.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-probabilistic-sharpe-ratio.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
