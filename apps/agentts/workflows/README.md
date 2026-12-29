@@ -33723,6 +33723,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1206 vacuumsealability-ratio trap (sequence 2026-12-25dh slice 7)
+
+**What.** `vacuumsealabilityRatio({name?, op, vacuumsealabilityfigures?, probe?})`
+durable named configure/query/status, exact Vacuumsealability ratio for vacuumsealabilityfigures parameters (vacuumsealable items over total items, with vacuumsealed items over those total items) over configured vacuumsealabilityfigures (vacuumsealabilityratio/vacuumsealableitems/totalitems/vacuumsealeditems journaled, vacuumsealabilityratio exact, bad vacuumsealabilityfigures refused named) so an agent states a Vacuumsealability ratio of seventy nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`vacuumsealability-ratio-configured` / `vacuumsealability-ratio-queried`
+/ `vacuumsealability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure vacuumsealabilityfigures: [790, 1000, 460] journaling
+vacuumsealabilityratio:0.790000|vacuumsealableitems:790.000000|totalitems:1000.000000|vacuumsealeditems:460.000000
+and vacuumsealedtototal=0.460000; query probe 1 returns vacuumsealabilityratio 0.790000 exact (bad
+vacuumsealabilityfigures, bad probe refused; query before
+configure refused). Status reports the vacuumsealabilityratio/vacuumsealedtototal or
+empty. Config carries vacuumsealabilityfigures/result/vacuumsealedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts vacuumsealability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `VacuumsealabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-vacuumsealability-ratio.ts`, section `vacuumsealability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
