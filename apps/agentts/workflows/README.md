@@ -35048,6 +35048,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1259 risk-of-ruin trap (sequence 2026-12-29e (PM) slice 4)
+
+**What.** `riskOfRuin({name?, op, ruinfigures?, probe?})`
+durable named configure/query/status, exact Risk of ruin for ruinfigures parameters (edge per bet, capital units) over configured ruinfigures (riskofruin|edge|capitalunits|ruinodds journaled, riskofruin exact, bad ruinfigures refused named) so an agent states a risk of ruin of zero point one one one one one one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`risk-of-ruin-configured` / `risk-of-ruin-queried`
+/ `risk-of-ruin-status`; a SIGKILL replay returns the stored result
+exactly once). Configure ruinfigures: [0.5, 2] journaling
+riskofruin:0.111111|edge:0.500000|capitalunits:2.000000|ruinodds:0.333333
+and ruinodds=0.333333; query probe 1 returns riskofruin 0.111111 exact (bad
+ruinfigures, bad probe refused; query before
+configure refused). Status reports the riskofruin/ruinodds or
+empty. Config carries ruinfigures/result/ruinodds= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts risk-of-ruin list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RiskOfRuinRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-risk-of-ruin.ts`, section `risk-of-ruin`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
