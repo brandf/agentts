@@ -1288,6 +1288,7 @@ export const WRAPPER_NAMES = new Set([
   "ulcerPerformanceIndex",
   "timeUnderWater",
   "averageDrawdown",
+  "conditionalDrawdownAtRisk",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2502,6 +2503,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   ulcerPerformanceIndex: ["UlcerPerformanceIndexSpec", "UlcerPerformanceIndexResult"],
   timeUnderWater: ["TimeUnderWaterSpec", "TimeUnderWaterResult"],
   averageDrawdown: ["AverageDrawdownSpec", "AverageDrawdownResult"],
+  conditionalDrawdownAtRisk: ["ConditionalDrawdownAtRiskSpec", "ConditionalDrawdownAtRiskResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

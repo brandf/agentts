@@ -35348,6 +35348,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1271 conditional-drawdown-at-risk trap (sequence 2026-12-29g (PM) slice 2)
+
+**What.** `conditionalDrawdownAtRisk({name?, op, cdarfigures?, probe?})`
+durable named configure/query/status, exact Conditional drawdown at risk for cdarfigures parameters (tail drawdown sum, tail observations) over configured cdarfigures (conditionaldrawdownatrisk|taildrawdown|tailcount|tailspread journaled, conditionaldrawdownatrisk exact, bad cdarfigures refused named) so an agent states a conditional drawdown at risk of zero point one five, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`conditional-drawdown-at-risk-configured` / `conditional-drawdown-at-risk-queried`
+/ `conditional-drawdown-at-risk-status`; a SIGKILL replay returns the stored result
+exactly once). Configure cdarfigures: [0.45, 3] journaling
+conditionaldrawdownatrisk:0.150000|taildrawdown:0.450000|tailcount:3.000000|tailspread:0.300000
+and tailspread=0.300000; query probe 1 returns conditionaldrawdownatrisk 0.150000 exact (bad
+cdarfigures, bad probe refused; query before
+configure refused). Status reports the conditionaldrawdownatrisk/tailspread or
+empty. Config carries cdarfigures/result/tailspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts conditional-drawdown-at-risk list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ConditionalDrawdownAtRiskRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-conditional-drawdown-at-risk.ts`, section `conditional-drawdown-at-risk`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
