@@ -33673,6 +33673,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1204 waxability-ratio trap (sequence 2026-12-25dh slice 5)
+
+**What.** `waxabilityRatio({name?, op, waxabilityfigures?, probe?})`
+durable named configure/query/status, exact Waxability ratio for waxabilityfigures parameters (waxable items over total items, with waxed items over those total items) over configured waxabilityfigures (waxabilityratio/waxableitems/totalitems/waxeditems journaled, waxabilityratio exact, bad waxabilityfigures refused named) so an agent states a Waxability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`waxability-ratio-configured` / `waxability-ratio-queried`
+/ `waxability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure waxabilityfigures: [690, 1000, 350] journaling
+waxabilityratio:0.690000|waxableitems:690.000000|totalitems:1000.000000|waxeditems:350.000000
+and waxedtototal=0.350000; query probe 1 returns waxabilityratio 0.690000 exact (bad
+waxabilityfigures, bad probe refused; query before
+configure refused). Status reports the waxabilityratio/waxedtototal or
+empty. Config carries waxabilityfigures/result/waxedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts waxability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WaxabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-waxability-ratio.ts`, section `waxability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
