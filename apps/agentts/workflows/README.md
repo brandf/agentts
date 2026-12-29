@@ -35623,6 +35623,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1282 drawdown-volatility trap (sequence 2026-12-29h (PM) slice 6)
+
+**What.** `drawdownVolatility({name?, op, ddvolfigures?, probe?})`
+durable named configure/query/status, exact Drawdown volatility for ddvolfigures parameters (drawdown deviation sum, drawdown episodes) over configured ddvolfigures (drawdownvolatility|drawdowndevsum|episodes|drawdownspread journaled, drawdownvolatility exact, bad ddvolfigures refused named) so an agent states a drawdown volatility of zero point one two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`drawdown-volatility-configured` / `drawdown-volatility-queried`
+/ `drawdown-volatility-status`; a SIGKILL replay returns the stored result
+exactly once). Configure ddvolfigures: [0.36, 3] journaling
+drawdownvolatility:0.120000|drawdowndevsum:0.360000|episodes:3.000000|drawdownspread:0.240000
+and drawdownspread=0.240000; query probe 1 returns drawdownvolatility 0.120000 exact (bad
+ddvolfigures, bad probe refused; query before
+configure refused). Status reports the drawdownvolatility/drawdownspread or
+empty. Config carries ddvolfigures/result/drawdownspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts drawdown-volatility list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DrawdownVolatilityRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-drawdown-volatility.ts`, section `drawdown-volatility`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -1285,6 +1285,7 @@ import {
   resolveLossFrequencyTrap,
   resolveGainFrequencyTrap,
   resolveDownsideFrequencyTrap,
+  resolveDrawdownVolatilityTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -37846,6 +37847,30 @@ export class Host {
       }));
   }
 
+  /** Queryable drawdown-volatility (sequence 2026-12-29h (PM) slice 6):
+   * journaled drawdown-volatility-configured, drawdown-volatility-queried, drawdown-volatility-status records, optionally filtered by name. */
+  listDrawdownVolatility(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`drawdown-volatility refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`drawdown-volatility refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["drawdown-volatility-configured", "drawdown-volatility-queried", "drawdown-volatility-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        drawdownVolatilityStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -46889,6 +46914,11 @@ export class Host {
         // Downside frequency trap (sequence 2026-12-29h (PM) slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveDownsideFrequencyTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "drawdownVolatility": {
+        // Drawdown volatility trap (sequence 2026-12-29h (PM) slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveDrawdownVolatilityTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
