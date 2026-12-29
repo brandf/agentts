@@ -34598,6 +34598,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1241 minimum-track-record-length trap (sequence 2026-12-29b (PM) slice 7)
+
+**What.** `minimumTrackRecordLength({name?, op, mintrlfigures?, probe?})`
+durable named configure/query/status, exact minimum track record length for mintrlfigures parameters (Sharpe ratio, benchmark Sharpe, skewness, kurtosis, confidence z) over configured mintrlfigures (mintrl/sharpe/benchmark/confidencez journaled, mintrl exact, bad mintrlfigures refused named) so an agent states a minimum track record of seventeen observations, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`minimum-track-record-length-configured` / `minimum-track-record-length-queried`
+/ `minimum-track-record-length-status`; a SIGKILL replay returns the stored result
+exactly once). Configure mintrlfigures: [1, 0.5, 1, 5, 2] journaling
+mintrl:17.000000|sharpe:1.000000|benchmark:0.500000|confidencez:2.000000
+and variancefactor=1.000000; query probe 1 returns mintrl 17.000000 exact (bad
+mintrlfigures, bad probe refused; query before
+configure refused). Status reports the mintrl/variancefactor or
+empty. Config carries mintrlfigures/result/variancefactor= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts minimum-track-record-length list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MinimumTrackRecordLengthRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-minimum-track-record-length.ts`, section `minimum-track-record-length`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

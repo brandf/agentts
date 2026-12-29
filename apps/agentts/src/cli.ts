@@ -1691,6 +1691,7 @@ function usage(): never {
   agentts adjusted-sharpe-peizer-white list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (adjusted-sharpe-peizer-white trap, sequence 2026-12-29b (PM) slice 4: list a run's journaled adjusted-sharpe-peizer-white records — workflows adjustedSharpePeizerWhite({name?, op, adjustedsharpefigures?, probe?}) durable named configure/query/status, exact Peizer-White skew/kurtosis-adjusted Sharpe ratio for adjustedsharpefigures parameters (Sharpe ratio, skewness, kurtosis) over configured adjustedsharpefigures (adjustedsharpe/sharpe/skewness/kurtosis journaled, adjustedsharpe exact, bad adjustedsharpefigures refused named) so an agent states an adjusted Sharpe of one point two one two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts probabilistic-sharpe-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (probabilistic-sharpe-ratio trap, sequence 2026-12-29b (PM) slice 5: list a run's journaled probabilistic-sharpe-ratio records — workflows probabilisticSharpeRatio({name?, op, psrfigures?, probe?}) durable named configure/query/status, exact probabilistic Sharpe ratio (normal CDF of the skew/kurtosis-corrected Sharpe z statistic) for psrfigures parameters (Sharpe ratio, benchmark Sharpe, observations, skewness, kurtosis) over configured psrfigures (psr/sharpe/benchmark/observations journaled, psr exact, bad psrfigures refused named) so an agent states a probabilistic Sharpe ratio of about eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts deflated-sharpe-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (deflated-sharpe-ratio trap, sequence 2026-12-29b (PM) slice 6: list a run's journaled deflated-sharpe-ratio records — workflows deflatedSharpeRatio({name?, op, dsrfigures?, probe?}) durable named configure/query/status, exact deflated Sharpe ratio (probabilistic Sharpe against the expected maximum Sharpe under the trial count, normal CDF of the corrected z statistic) for dsrfigures parameters (Sharpe ratio, expected maximum Sharpe, observations, skewness, kurtosis, trials) over configured dsrfigures (dsr/sharpe/expectedmaxsharpe/trials journaled, dsr exact, bad dsrfigures refused named) so an agent states a deflated Sharpe ratio of about ninety eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts minimum-track-record-length list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (minimum-track-record-length trap, sequence 2026-12-29b (PM) slice 7: list a run's journaled minimum-track-record-length records — workflows minimumTrackRecordLength({name?, op, mintrlfigures?, probe?}) durable named configure/query/status, exact minimum track record length for mintrlfigures parameters (Sharpe ratio, benchmark Sharpe, skewness, kurtosis, confidence z) over configured mintrlfigures (mintrl/sharpe/benchmark/confidencez journaled, mintrl exact, bad mintrlfigures refused named) so an agent states a minimum track record of seventeen observations, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -59274,6 +59275,54 @@ async function cmdDeflatedSharpeRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Minimum track record length list (sequence 2026-12-29b (PM) slice 7):
+ * a run's journaled minimum-track-record-length records. Flag
+ * discipline matches lineage. */
+async function cmdMinimumTrackRecordLength(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`minimum-track-record-length refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listMinimumTrackRecordLength(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "minimum-track-record-length": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no minimum-track-record-length for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`minimum-track-record-length "${e.name}" ${e.op} ${e.minimumTrackRecordLengthStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -63877,6 +63926,8 @@ async function main(): Promise<number> {
         return await cmdProbabilisticSharpeRatio(args);
       case "deflated-sharpe-ratio":
         return await cmdDeflatedSharpeRatio(args);
+      case "minimum-track-record-length":
+        return await cmdMinimumTrackRecordLength(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

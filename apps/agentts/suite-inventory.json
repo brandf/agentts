@@ -11221,6 +11221,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "minimum-track-record-length",
+   "file": "tests/test-minimum-track-record-length.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "minimum-track-record-length trap suite (sequence 2026-12-29b (PM) slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
