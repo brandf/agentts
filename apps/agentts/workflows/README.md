@@ -35473,6 +35473,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1276 expected-shortfall-drawdown trap (sequence 2026-12-29g (PM) slice 7)
+
+**What.** `expectedShortfallDrawdown({name?, op, esdrawfigures?, probe?})`
+durable named configure/query/status, exact Expected shortfall drawdown for esdrawfigures parameters (tail drawdown sum, tail observations) over configured esdrawfigures (expectedshortfalldrawdown|taildrawdown|tailcount|tailspread journaled, expectedshortfalldrawdown exact, bad esdrawfigures refused named) so an agent states an expected shortfall drawdown of zero point one eight, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`expected-shortfall-drawdown-configured` / `expected-shortfall-drawdown-queried`
+/ `expected-shortfall-drawdown-status`; a SIGKILL replay returns the stored result
+exactly once). Configure esdrawfigures: [0.72, 4] journaling
+expectedshortfalldrawdown:0.180000|taildrawdown:0.720000|tailcount:4.000000|tailspread:0.540000
+and tailspread=0.540000; query probe 1 returns expectedshortfalldrawdown 0.180000 exact (bad
+esdrawfigures, bad probe refused; query before
+configure refused). Status reports the expectedshortfalldrawdown/tailspread or
+empty. Config carries esdrawfigures/result/tailspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts expected-shortfall-drawdown list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ExpectedShortfallDrawdownRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-expected-shortfall-drawdown.ts`, section `expected-shortfall-drawdown`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

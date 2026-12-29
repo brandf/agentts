@@ -11536,6 +11536,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "expected-shortfall-drawdown",
+   "file": "tests/test-expected-shortfall-drawdown.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "expected-shortfall-drawdown trap suite (sequence 2026-12-29g (PM) slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
