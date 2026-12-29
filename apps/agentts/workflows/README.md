@@ -34998,6 +34998,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1257 win-loss-ratio trap (sequence 2026-12-29e (PM) slice 2)
+
+**What.** `winLossRatio({name?, op, winlossfigures?, probe?})`
+durable named configure/query/status, exact Win-loss ratio for winlossfigures parameters (winning trades, losing trades) over configured winlossfigures (winlossratio|wins|losses|winmargin journaled, winlossratio exact, bad winlossfigures refused named) so an agent states a win-loss ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`win-loss-ratio-configured` / `win-loss-ratio-queried`
+/ `win-loss-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure winlossfigures: [60, 30] journaling
+winlossratio:2.000000|wins:60.000000|losses:30.000000|winmargin:30.000000
+and winmargin=30.000000; query probe 1 returns winlossratio 2.000000 exact (bad
+winlossfigures, bad probe refused; query before
+configure refused). Status reports the winlossratio/winmargin or
+empty. Config carries winlossfigures/result/winmargin= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts win-loss-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WinLossRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-win-loss-ratio.ts`, section `win-loss-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

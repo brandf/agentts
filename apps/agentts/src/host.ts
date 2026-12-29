@@ -1260,6 +1260,7 @@ import {
   resolveOmegaLpmRatioTrap,
   resolveOmegaExcessReturnTrap,
   resolveSluggingRatioTrap,
+  resolveWinLossRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -37221,6 +37222,30 @@ export class Host {
       }));
   }
 
+  /** Queryable win-loss-ratio (sequence 2026-12-29e (PM) slice 2):
+   * journaled win-loss-ratio-configured, win-loss-ratio-queried, win-loss-ratio-status records, optionally filtered by name. */
+  listWinLossRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`win-loss-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`win-loss-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["win-loss-ratio-configured", "win-loss-ratio-queried", "win-loss-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        winLossRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -46139,6 +46164,11 @@ export class Host {
         // Slugging ratio trap (sequence 2026-12-29e (PM) slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveSluggingRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "winLossRatio": {
+        // Win-loss ratio trap (sequence 2026-12-29e (PM) slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveWinLossRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

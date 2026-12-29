@@ -1274,6 +1274,7 @@ export const WRAPPER_NAMES = new Set([
   "omegaLpmRatio",
   "omegaExcessReturn",
   "sluggingRatio",
+  "winLossRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2474,6 +2475,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   omegaLpmRatio: ["OmegaLpmRatioSpec", "OmegaLpmRatioResult"],
   omegaExcessReturn: ["OmegaExcessReturnSpec", "OmegaExcessReturnResult"],
   sluggingRatio: ["SluggingRatioSpec", "SluggingRatioResult"],
+  winLossRatio: ["WinLossRatioSpec", "WinLossRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
