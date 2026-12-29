@@ -1706,6 +1706,7 @@ function usage(): never {
   agentts sharpe-lpm-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (sharpe-lpm-ratio trap, sequence 2026-12-29d (PM) slice 5: list a run's journaled sharpe-lpm-ratio records — workflows sharpeLpmRatio({name?, op, sharpelpmfigures?, probe?}) durable named configure/query/status, exact Sharpe-LPM ratio for sharpelpmfigures parameters (excess return, second lower partial moment) over configured sharpelpmfigures (sharpelpm|excessreturn|lpmvariance|lpmroot journaled, sharpelpm exact, bad sharpelpmfigures refused named) so an agent states a Sharpe-LPM ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts omega-lpm-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (omega-lpm-ratio trap, sequence 2026-12-29d (PM) slice 6: list a run's journaled omega-lpm-ratio records — workflows omegaLpmRatio({name?, op, omegalpmfigures?, probe?}) durable named configure/query/status, exact Omega-LPM ratio for omegalpmfigures parameters (expected gain above threshold, expected lower partial moment below threshold) over configured omegalpmfigures (omegalpm|expectedgain|expectedlpm|omegalpmspread journaled, omegalpm exact, bad omegalpmfigures refused named) so an agent states an Omega-LPM ratio of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts omega-excess-return list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (omega-excess-return trap, sequence 2026-12-29d (PM) slice 7: list a run's journaled omega-excess-return records — workflows omegaExcessReturn({name?, op, omegaexcessfigures?, probe?}) durable named configure/query/status, exact Omega excess return for omegaexcessfigures parameters (mean return, threshold return) over configured omegaexcessfigures (omegaexcess|meanreturn|threshold|excessmultiple journaled, omegaexcess exact, bad omegaexcessfigures refused named) so an agent states an Omega excess return of zero point zero eight, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts slugging-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (slugging-ratio trap, sequence 2026-12-29e (PM) slice 1: list a run's journaled slugging-ratio records — workflows sluggingRatio({name?, op, sluggingfigures?, probe?}) durable named configure/query/status, exact Slugging ratio for sluggingfigures parameters (average winning trade, average losing trade magnitude) over configured sluggingfigures (sluggingratio|averagewin|averageloss|sluggingspread journaled, sluggingratio exact, bad sluggingfigures refused named) so an agent states a slugging ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -60009,6 +60010,54 @@ async function cmdOmegaExcessReturn(args: string[]): Promise<number> {
   }
 }
 
+/** Slugging ratio list (sequence 2026-12-29e (PM) slice 1):
+ * a run's journaled slugging-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdSluggingRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`slugging-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSluggingRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "slugging-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no slugging-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`slugging-ratio "${e.name}" ${e.op} ${e.sluggingRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -64642,6 +64691,8 @@ async function main(): Promise<number> {
         return await cmdOmegaLpmRatio(args);
       case "omega-excess-return":
         return await cmdOmegaExcessReturn(args);
+      case "slugging-ratio":
+        return await cmdSluggingRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

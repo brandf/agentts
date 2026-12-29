@@ -34973,6 +34973,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1256 slugging-ratio trap (sequence 2026-12-29e (PM) slice 1)
+
+**What.** `sluggingRatio({name?, op, sluggingfigures?, probe?})`
+durable named configure/query/status, exact Slugging ratio for sluggingfigures parameters (average winning trade, average losing trade magnitude) over configured sluggingfigures (sluggingratio|averagewin|averageloss|sluggingspread journaled, sluggingratio exact, bad sluggingfigures refused named) so an agent states a slugging ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`slugging-ratio-configured` / `slugging-ratio-queried`
+/ `slugging-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure sluggingfigures: [0.24, 0.12] journaling
+sluggingratio:2.000000|averagewin:0.240000|averageloss:0.120000|sluggingspread:0.120000
+and sluggingspread=0.120000; query probe 1 returns sluggingratio 2.000000 exact (bad
+sluggingfigures, bad probe refused; query before
+configure refused). Status reports the sluggingratio/sluggingspread or
+empty. Config carries sluggingfigures/result/sluggingspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts slugging-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SluggingRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-slugging-ratio.ts`, section `slugging-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
