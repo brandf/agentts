@@ -1699,6 +1699,7 @@ function usage(): never {
   agentts sortino-satchell-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (sortino-satchell-ratio trap, sequence 2026-12-29c (PM) slice 5: list a run's journaled sortino-satchell-ratio records — workflows sortinoSatchellRatio({name?, op, sortinosatchellfigures?, probe?}) durable named configure/query/status, exact Sortino-Satchell ratio for sortinosatchellfigures parameters (excess return over minimum acceptable return, downside deviation) over configured sortinosatchellfigures (sortinosatchell|excessreturn|downsidedeviation|downsidevariance journaled, sortinosatchell exact, bad sortinosatchellfigures refused named) so an agent states a Sortino-Satchell ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts gain-loss-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (gain-loss-ratio trap, sequence 2026-12-29c (PM) slice 6: list a run's journaled gain-loss-ratio records — workflows gainLossRatio({name?, op, gainlossfigures?, probe?}) durable named configure/query/status, exact Gain-loss ratio for gainlossfigures parameters (mean gain above threshold, mean loss below threshold) over configured gainlossfigures (gainloss|meangain|meanloss|gainspread journaled, gainloss exact, bad gainlossfigures refused named) so an agent states a gain-loss ratio of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts prospect-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (prospect-ratio trap, sequence 2026-12-29c (PM) slice 7: list a run's journaled prospect-ratio records — workflows prospectRatio({name?, op, prospectfigures?, probe?}) durable named configure/query/status, exact Prospect ratio for prospectfigures parameters (prospect-theory value of gains, prospect-theory magnitude of losses) over configured prospectfigures (prospectratio|prospectgain|prospectloss|prospectspread journaled, prospectratio exact, bad prospectfigures refused named) so an agent states a prospect ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts cer-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cer-ratio trap, sequence 2026-12-29d (PM) slice 1: list a run's journaled cer-ratio records — workflows cerRatio({name?, op, cerfigures?, probe?}) durable named configure/query/status, exact Certainty-equivalent ratio for cerfigures parameters (certainty-equivalent return, initial wealth) over configured cerfigures (cerratio|certaintyequivalent|initialwealth|cerspread journaled, cerratio exact, bad cerfigures refused named) so an agent states a certainty-equivalent ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -59666,6 +59667,54 @@ async function cmdProspectRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Certainty-equivalent ratio list (sequence 2026-12-29d (PM) slice 1):
+ * a run's journaled cer-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdCerRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`cer-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listCerRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "cer-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no cer-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`cer-ratio "${e.name}" ${e.op} ${e.cerRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -64285,6 +64334,8 @@ async function main(): Promise<number> {
         return await cmdGainLossRatio(args);
       case "prospect-ratio":
         return await cmdProspectRatio(args);
+      case "cer-ratio":
+        return await cmdCerRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
