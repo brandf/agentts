@@ -35148,6 +35148,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1263 gamblers-ruin trap (sequence 2026-12-29f (PM) slice 1)
+
+**What.** `gamblersRuin({name?, op, gamblersfigures?, probe?})`
+durable named configure/query/status, exact Gamblers ruin for gamblersfigures parameters (win probability, capital units) over configured gamblersfigures (gamblersruin|winprob|capitalunits|ruinratio journaled, gamblersruin exact, bad gamblersfigures refused named) so an agent states a gamblers ruin probability of zero point four four four four four four, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`gamblers-ruin-configured` / `gamblers-ruin-queried`
+/ `gamblers-ruin-status`; a SIGKILL replay returns the stored result
+exactly once). Configure gamblersfigures: [0.6, 2] journaling
+gamblersruin:0.444444|winprob:0.600000|capitalunits:2.000000|ruinratio:0.666667
+and ruinratio=0.666667; query probe 1 returns gamblersruin 0.444444 exact (bad
+gamblersfigures, bad probe refused; query before
+configure refused). Status reports the gamblersruin/ruinratio or
+empty. Config carries gamblersfigures/result/ruinratio= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts gamblers-ruin list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GamblersRuinRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gamblers-ruin.ts`, section `gamblers-ruin`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

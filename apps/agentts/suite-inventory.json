@@ -11419,6 +11419,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "gamblers-ruin",
+   "file": "tests/test-gamblers-ruin.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "gamblers-ruin trap suite (sequence 2026-12-29f (PM) slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
