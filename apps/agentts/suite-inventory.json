@@ -10897,6 +10897,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "sealability-ratio",
+   "file": "tests/test-sealability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "sealability-ratio trap suite (sequence 2026-12-25dh slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
