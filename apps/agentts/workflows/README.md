@@ -35373,6 +35373,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1272 drawdown-at-risk trap (sequence 2026-12-29g (PM) slice 3)
+
+**What.** `drawdownAtRisk({name?, op, darfigures?, probe?})`
+durable named configure/query/status, exact Drawdown at risk for darfigures parameters (peak value, trough quantile value) over configured darfigures (drawdownatrisk|peakvalue|troughvalue|drawdownamount journaled, drawdownatrisk exact, bad darfigures refused named) so an agent states a drawdown at risk of zero point one five, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`drawdown-at-risk-configured` / `drawdown-at-risk-queried`
+/ `drawdown-at-risk-status`; a SIGKILL replay returns the stored result
+exactly once). Configure darfigures: [200, 170] journaling
+drawdownatrisk:0.150000|peakvalue:200.000000|troughvalue:170.000000|drawdownamount:30.000000
+and drawdownamount=30.000000; query probe 1 returns drawdownatrisk 0.150000 exact (bad
+darfigures, bad probe refused; query before
+configure refused). Status reports the drawdownatrisk/drawdownamount or
+empty. Config carries darfigures/result/drawdownamount= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts drawdown-at-risk list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DrawdownAtRiskRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-drawdown-at-risk.ts`, section `drawdown-at-risk`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -1289,6 +1289,7 @@ export const WRAPPER_NAMES = new Set([
   "timeUnderWater",
   "averageDrawdown",
   "conditionalDrawdownAtRisk",
+  "drawdownAtRisk",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2504,6 +2505,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   timeUnderWater: ["TimeUnderWaterSpec", "TimeUnderWaterResult"],
   averageDrawdown: ["AverageDrawdownSpec", "AverageDrawdownResult"],
   conditionalDrawdownAtRisk: ["ConditionalDrawdownAtRiskSpec", "ConditionalDrawdownAtRiskResult"],
+  drawdownAtRisk: ["DrawdownAtRiskSpec", "DrawdownAtRiskResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
