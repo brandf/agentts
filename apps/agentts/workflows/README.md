@@ -33648,6 +33648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1203 sugaringability-ratio trap (sequence 2026-12-25dh slice 4)
+
+**What.** `sugaringabilityRatio({name?, op, sugaringabilityfigures?, probe?})`
+durable named configure/query/status, exact Sugaringability ratio for sugaringabilityfigures parameters (sugarable items over total items, with sugared items over those total items) over configured sugaringabilityfigures (sugaringabilityratio/sugarableitems/totalitems/sugareditems journaled, sugaringabilityratio exact, bad sugaringabilityfigures refused named) so an agent states a Sugaringability ratio of ninety two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sugaringability-ratio-configured` / `sugaringability-ratio-queried`
+/ `sugaringability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure sugaringabilityfigures: [920, 1000, 640] journaling
+sugaringabilityratio:0.920000|sugarableitems:920.000000|totalitems:1000.000000|sugareditems:640.000000
+and sugaredtototal=0.640000; query probe 1 returns sugaringabilityratio 0.920000 exact (bad
+sugaringabilityfigures, bad probe refused; query before
+configure refused). Status reports the sugaringabilityratio/sugaredtototal or
+empty. Config carries sugaringabilityfigures/result/sugaredtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sugaringability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SugaringabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sugaringability-ratio.ts`, section `sugaringability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

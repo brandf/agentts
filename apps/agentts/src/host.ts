@@ -1206,6 +1206,7 @@ import {
   resolveJamabilityRatioTrap,
   resolveJarringabilityRatioTrap,
   resolveFreezedryabilityRatioTrap,
+  resolveSugaringabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -35871,6 +35872,30 @@ export class Host {
       }));
   }
 
+  /** Queryable sugaringability-ratio (sequence 2026-12-25dh slice 4):
+   * journaled sugaringability-ratio-configured, sugaringability-ratio-queried, sugaringability-ratio-status records, optionally filtered by name. */
+  listSugaringabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`sugaringability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`sugaringability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["sugaringability-ratio-configured", "sugaringability-ratio-queried", "sugaringability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        sugaringabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -44519,6 +44544,11 @@ export class Host {
         // Freezedryability ratio trap (sequence 2026-12-25dh slice 3):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveFreezedryabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "sugaringabilityRatio": {
+        // Sugaringability ratio trap (sequence 2026-12-25dh slice 4):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveSugaringabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
