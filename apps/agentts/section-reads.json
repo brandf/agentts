@@ -2952,6 +2952,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-labelability-ratio.ts"
     ],
+    "lake-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-lake-ratio.ts"
+    ],
     "laminatability-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-laminatability-ratio.ts"
@@ -14415,6 +14419,18 @@
       "unresolved path segments: queue.json"
     ],
     "labelability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "lake-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

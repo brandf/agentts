@@ -34298,6 +34298,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1229 lake-ratio trap (sequence 2026-12-29 (PM) slice 2)
+
+**What.** `lakeRatio({name?, op, lakefigures?, probe?})`
+durable named configure/query/status, exact lake ratio for lakefigures parameters (total gains area, total losses area; substituted for treynor-ratio, already present) over configured lakefigures (lakeratio/gains/losses/totalmovement journaled, lakeratio exact, bad lakefigures refused named) so an agent states a lake ratio of seventy five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`lake-ratio-configured` / `lake-ratio-queried`
+/ `lake-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure lakefigures: [0.18, 0.06] journaling
+lakeratio:0.750000|gains:0.180000|losses:0.060000|totalmovement:0.240000
+and lossfraction=0.250000; query probe 1 returns lakeratio 0.750000 exact (bad
+lakefigures, bad probe refused; query before
+configure refused). Status reports the lakeratio/lossfraction or
+empty. Config carries lakefigures/result/lossfraction= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts lake-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LakeRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-lake-ratio.ts`, section `lake-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
