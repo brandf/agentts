@@ -11572,6 +11572,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "gain-frequency",
+   "file": "tests/test-gain-frequency.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "gain-frequency trap suite (sequence 2026-12-29h (PM) slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -2417,6 +2417,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-fuzzy-c-means.ts"
     ],
+    "gain-frequency": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-gain-frequency.ts"
+    ],
     "gain-loss-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-gain-loss-ratio.ts"
@@ -13006,6 +13010,18 @@
       "unresolved path segments: queue.json"
     ],
     "fuzzy-c-means": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "gain-frequency": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
