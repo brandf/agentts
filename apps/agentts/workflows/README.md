@@ -34398,6 +34398,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1233 graham-number trap (sequence 2026-12-29 (PM) slice 6)
+
+**What.** `grahamNumber({name?, op, grahamfigures?, probe?})`
+durable named configure/query/status, exact Graham number for grahamfigures parameters (earnings per share, book value per share; substituted for omega-ratio, already present) over configured grahamfigures (grahamnumber/eps/bookvalue/product journaled, grahamnumber exact, bad grahamfigures refused named) so an agent states a Graham number of about forty two forty three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`graham-number-configured` / `graham-number-queried`
+/ `graham-number-status`; a SIGKILL replay returns the stored result
+exactly once). Configure grahamfigures: [4, 20] journaling
+grahamnumber:42.426407|eps:4.000000|bookvalue:20.000000|product:1800.000000
+and multiplier=22.500000; query probe 1 returns grahamnumber 42.426407 exact (bad
+grahamfigures, bad probe refused; query before
+configure refused). Status reports the grahamnumber/multiplier or
+empty. Config carries grahamfigures/result/multiplier= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts graham-number list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GrahamNumberRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-graham-number.ts`, section `graham-number`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

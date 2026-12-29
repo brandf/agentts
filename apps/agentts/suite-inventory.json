@@ -11149,6 +11149,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "graham-number",
+   "file": "tests/test-graham-number.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "graham-number trap suite (sequence 2026-12-29 (PM) slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
