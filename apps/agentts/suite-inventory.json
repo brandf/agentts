@@ -10996,6 +10996,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "grindability-ratio",
+   "file": "tests/test-grindability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "grindability-ratio trap suite (sequence 2026-12-25dj slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
