@@ -34623,6 +34623,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1242 generalized-rachev-ratio trap (sequence 2026-12-29c (PM) slice 1)
+
+**What.** `generalizedRachevRatio({name?, op, rachevfigures?, probe?})`
+durable named configure/query/status, exact Generalized Rachev ratio for rachevfigures parameters (expected tail gain above the upper threshold, expected tail loss below the lower threshold) over configured rachevfigures (rachevratio|expectedtailgain|expectedtailloss|tailspread journaled, rachevratio exact, bad rachevfigures refused named) so an agent states a generalized Rachev ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`generalized-rachev-ratio-configured` / `generalized-rachev-ratio-queried`
+/ `generalized-rachev-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure rachevfigures: [0.18, 0.09] journaling
+rachevratio:2.000000|expectedtailgain:0.180000|expectedtailloss:0.090000|tailspread:0.090000
+and tailspread=0.090000; query probe 1 returns rachevratio 2.000000 exact (bad
+rachevfigures, bad probe refused; query before
+configure refused). Status reports the rachevratio/tailspread or
+empty. Config carries rachevfigures/result/tailspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts generalized-rachev-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GeneralizedRachevRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-generalized-rachev-ratio.ts`, section `generalized-rachev-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
