@@ -3686,6 +3686,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-model-call.ts"
     ],
+    "modified-var": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-modified-var.ts"
+    ],
     "modigliani-performance": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-modigliani-performance.ts"
@@ -16361,6 +16365,18 @@
       "dynamic read arg: workflowPath",
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved const path: p = counter.txt",
+      "unresolved path segments: queue.json"
+    ],
+    "modified-var": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
       "unresolved path segments: queue.json"
     ],
     "modigliani-performance": [
