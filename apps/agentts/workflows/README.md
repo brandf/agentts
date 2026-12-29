@@ -34473,6 +34473,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1236 bernardo-ledoit-ratio trap (sequence 2026-12-29b (PM) slice 2)
+
+**What.** `bernardoLedoitRatio({name?, op, bernardofigures?, probe?})`
+durable named configure/query/status, exact Bernardo-Ledoit gain/loss ratio for bernardofigures parameters (expected gain above threshold, expected loss below threshold) over configured bernardofigures (bernardoratio/expectedgain/expectedloss/totalexpectation journaled, bernardoratio exact, bad bernardofigures refused named) so an agent states a Bernardo-Ledoit ratio of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`bernardo-ledoit-ratio-configured` / `bernardo-ledoit-ratio-queried`
+/ `bernardo-ledoit-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure bernardofigures: [0.09, 0.03] journaling
+bernardoratio:3.000000|expectedgain:0.090000|expectedloss:0.030000|totalexpectation:0.120000
+and gainfraction=0.750000; query probe 1 returns bernardoratio 3.000000 exact (bad
+bernardofigures, bad probe refused; query before
+configure refused). Status reports the bernardoratio/gainfraction or
+empty. Config carries bernardofigures/result/gainfraction= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts bernardo-ledoit-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BernardoLedoitRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-bernardo-ledoit-ratio.ts`, section `bernardo-ledoit-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
