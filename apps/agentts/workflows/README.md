@@ -35098,6 +35098,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1261 kelly-growth-rate trap (sequence 2026-12-29e (PM) slice 6)
+
+**What.** `kellyGrowthRate({name?, op, kellygrowthfigures?, probe?})`
+durable named configure/query/status, exact Kelly growth rate for kellygrowthfigures parameters (mean return, return variance) over configured kellygrowthfigures (kellygrowth|meanreturn|variance|halfvariance journaled, kellygrowth exact, bad kellygrowthfigures refused named) so an agent states a Kelly growth rate of zero point one two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kelly-growth-rate-configured` / `kelly-growth-rate-queried`
+/ `kelly-growth-rate-status`; a SIGKILL replay returns the stored result
+exactly once). Configure kellygrowthfigures: [0.14, 0.04] journaling
+kellygrowth:0.120000|meanreturn:0.140000|variance:0.040000|halfvariance:0.020000
+and halfvariance=0.020000; query probe 1 returns kellygrowth 0.120000 exact (bad
+kellygrowthfigures, bad probe refused; query before
+configure refused). Status reports the kellygrowth/halfvariance or
+empty. Config carries kellygrowthfigures/result/halfvariance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kelly-growth-rate list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KellyGrowthRateRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kelly-growth-rate.ts`, section `kelly-growth-rate`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

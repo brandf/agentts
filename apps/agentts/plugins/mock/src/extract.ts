@@ -1278,6 +1278,7 @@ export const WRAPPER_NAMES = new Set([
   "downsideRiskAdjustedReturn",
   "riskOfRuin",
   "expectancyRatio",
+  "kellyGrowthRate",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2482,6 +2483,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   downsideRiskAdjustedReturn: ["DownsideRiskAdjustedReturnSpec", "DownsideRiskAdjustedReturnResult"],
   riskOfRuin: ["RiskOfRuinSpec", "RiskOfRuinResult"],
   expectancyRatio: ["ExpectancyRatioSpec", "ExpectancyRatioResult"],
+  kellyGrowthRate: ["KellyGrowthRateSpec", "KellyGrowthRateResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
