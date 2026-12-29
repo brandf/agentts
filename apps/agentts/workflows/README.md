@@ -35823,6 +35823,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1290 incremental-var trap (sequence 2026-12-29i (PM) slice 7)
+
+**What.** `incrementalVar({name?, op, incvarfigures?, probe?})`
+durable named configure/query/status, exact Incremental VaR for incvarfigures parameters (incremental loss sum, components) over configured incvarfigures (incrementalvar|inclossum|components|incspread journaled, incrementalvar exact, bad incvarfigures refused named) so an agent states an incremental VaR of zero point zero eight, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`incremental-var-configured` / `incremental-var-queried`
+/ `incremental-var-status`; a SIGKILL replay returns the stored result
+exactly once). Configure incvarfigures: [0.24, 3] journaling
+incrementalvar:0.080000|inclossum:0.240000|components:3.000000|incspread:0.160000
+and incspread=0.160000; query probe 1 returns incrementalvar 0.080000 exact (bad
+incvarfigures, bad probe refused; query before
+configure refused). Status reports the incrementalvar/incspread or
+empty. Config carries incvarfigures/result/incspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts incremental-var list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `IncrementalVarRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-incremental-var.ts`, section `incremental-var`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
