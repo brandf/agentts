@@ -35223,6 +35223,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1266 half-kelly trap (sequence 2026-12-29f (PM) slice 4)
+
+**What.** `halfKelly({name?, op, halfkellyfigures?, probe?})`
+durable named configure/query/status, exact Half Kelly for halfkellyfigures parameters (full Kelly fraction, return variance) over configured halfkellyfigures (halfkelly|fullkelly|variance|quartervariance journaled, halfkelly exact, bad halfkellyfigures refused named) so an agent states a half Kelly size of zero point two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`half-kelly-configured` / `half-kelly-queried`
+/ `half-kelly-status`; a SIGKILL replay returns the stored result
+exactly once). Configure halfkellyfigures: [0.4, 0.08] journaling
+halfkelly:0.200000|fullkelly:0.400000|variance:0.080000|quartervariance:0.020000
+and quartervariance=0.020000; query probe 1 returns halfkelly 0.200000 exact (bad
+halfkellyfigures, bad probe refused; query before
+configure refused). Status reports the halfkelly/quartervariance or
+empty. Config carries halfkellyfigures/result/quartervariance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts half-kelly list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HalfKellyRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-half-kelly.ts`, section `half-kelly`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
