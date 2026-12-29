@@ -1714,6 +1714,7 @@ function usage(): never {
   agentts kelly-growth-rate list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kelly-growth-rate trap, sequence 2026-12-29e (PM) slice 6: list a run's journaled kelly-growth-rate records — workflows kellyGrowthRate({name?, op, kellygrowthfigures?, probe?}) durable named configure/query/status, exact Kelly growth rate for kellygrowthfigures parameters (mean return, return variance) over configured kellygrowthfigures (kellygrowth|meanreturn|variance|halfvariance journaled, kellygrowth exact, bad kellygrowthfigures refused named) so an agent states a Kelly growth rate of zero point one two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts recovery-factor list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (recovery-factor trap, sequence 2026-12-29e (PM) slice 7: list a run's journaled recovery-factor records — workflows recoveryFactor({name?, op, recoveryfigures?, probe?}) durable named configure/query/status, exact Recovery factor for recoveryfigures parameters (net profit, maximum drawdown) over configured recoveryfigures (recoveryfactor|netprofit|maxdrawdown|recoveryspread journaled, recoveryfactor exact, bad recoveryfigures refused named) so an agent states a recovery factor of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts gamblers-ruin list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (gamblers-ruin trap, sequence 2026-12-29f (PM) slice 1: list a run's journaled gamblers-ruin records — workflows gamblersRuin({name?, op, gamblersfigures?, probe?}) durable named configure/query/status, exact Gamblers ruin for gamblersfigures parameters (win probability, capital units) over configured gamblersfigures (gamblersruin|winprob|capitalunits|ruinratio journaled, gamblersruin exact, bad gamblersfigures refused named) so an agent states a gamblers ruin probability of zero point four four four four four four, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts optimal-f list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (optimal-f trap, sequence 2026-12-29f (PM) slice 2: list a run's journaled optimal-f records — workflows optimalF({name?, op, optimalffigures?, probe?}) durable named configure/query/status, exact Optimal f for optimalffigures parameters (win probability, payoff ratio) over configured optimalffigures (optimalf|winprob|payoffratio|lossprob journaled, optimalf exact, bad optimalffigures refused named) so an agent states an optimal f of zero point four, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -60401,6 +60402,54 @@ async function cmdGamblersRuin(args: string[]): Promise<number> {
   }
 }
 
+/** Optimal f list (sequence 2026-12-29f (PM) slice 2):
+ * a run's journaled optimal-f records. Flag
+ * discipline matches lineage. */
+async function cmdOptimalF(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`optimal-f refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listOptimalF(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "optimal-f": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no optimal-f for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`optimal-f "${e.name}" ${e.op} ${e.optimalFStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -65050,6 +65099,8 @@ async function main(): Promise<number> {
         return await cmdRecoveryFactor(args);
       case "gamblers-ruin":
         return await cmdGamblersRuin(args);
+      case "optimal-f":
+        return await cmdOptimalF(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

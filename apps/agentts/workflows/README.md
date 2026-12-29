@@ -35173,6 +35173,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1264 optimal-f trap (sequence 2026-12-29f (PM) slice 2)
+
+**What.** `optimalF({name?, op, optimalffigures?, probe?})`
+durable named configure/query/status, exact Optimal f for optimalffigures parameters (win probability, payoff ratio) over configured optimalffigures (optimalf|winprob|payoffratio|lossprob journaled, optimalf exact, bad optimalffigures refused named) so an agent states an optimal f of zero point four, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`optimal-f-configured` / `optimal-f-queried`
+/ `optimal-f-status`; a SIGKILL replay returns the stored result
+exactly once). Configure optimalffigures: [0.6, 2] journaling
+optimalf:0.400000|winprob:0.600000|payoffratio:2.000000|lossprob:0.400000
+and lossprob=0.400000; query probe 1 returns optimalf 0.400000 exact (bad
+optimalffigures, bad probe refused; query before
+configure refused). Status reports the optimalf/lossprob or
+empty. Config carries optimalffigures/result/lossprob= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts optimal-f list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `OptimalFRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-optimal-f.ts`, section `optimal-f`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
