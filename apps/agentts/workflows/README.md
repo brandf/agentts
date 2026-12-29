@@ -33948,6 +33948,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1215 minceability-ratio trap (sequence 2026-12-25dj slice 2)
+
+**What.** `minceabilityRatio({name?, op, minceabilityfigures?, probe?})`
+durable named configure/query/status, exact Minceability ratio for minceabilityfigures parameters (minceable items over total items, with minced items over those total items) over configured minceabilityfigures (minceabilityratio/minceableitems/totalitems/minceditems journaled, minceabilityratio exact, bad minceabilityfigures refused named) so an agent states a Minceability ratio of seventy one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`minceability-ratio-configured` / `minceability-ratio-queried`
+/ `minceability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure minceabilityfigures: [710, 1000, 460] journaling
+minceabilityratio:0.710000|minceableitems:710.000000|totalitems:1000.000000|minceditems:460.000000
+and mincedtototal=0.460000; query probe 1 returns minceabilityratio 0.710000 exact (bad
+minceabilityfigures, bad probe refused; query before
+configure refused). Status reports the minceabilityratio/mincedtototal or
+empty. Config carries minceabilityfigures/result/mincedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts minceability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MinceabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-minceability-ratio.ts`, section `minceability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
