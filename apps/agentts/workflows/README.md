@@ -34848,6 +34848,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1251 hpm-ratio trap (sequence 2026-12-29d (PM) slice 3)
+
+**What.** `hpmRatio({name?, op, hpmfigures?, probe?})`
+durable named configure/query/status, exact Higher-partial-moment ratio for hpmfigures parameters (higher partial moment above threshold, lower partial moment below threshold) over configured hpmfigures (hpmratio|higherpartialmoment|lowerpartialmoment|hpmspread journaled, hpmratio exact, bad hpmfigures refused named) so an agent states a higher-partial-moment ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hpm-ratio-configured` / `hpm-ratio-queried`
+/ `hpm-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure hpmfigures: [0.18, 0.09] journaling
+hpmratio:2.000000|higherpartialmoment:0.180000|lowerpartialmoment:0.090000|hpmspread:0.090000
+and hpmspread=0.090000; query probe 1 returns hpmratio 2.000000 exact (bad
+hpmfigures, bad probe refused; query before
+configure refused). Status reports the hpmratio/hpmspread or
+empty. Config carries hpmfigures/result/hpmspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hpm-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HpmRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hpm-ratio.ts`, section `hpm-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
