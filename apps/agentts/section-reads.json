@@ -66,6 +66,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-adjusted-rand-index.ts"
     ],
+    "adjusted-sharpe-peizer-white": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-adjusted-sharpe-peizer-white.ts"
+    ],
     "adoption-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-adoption-ratio.ts"
@@ -5951,6 +5955,18 @@
       "unresolved path segments: queue.json"
     ],
     "adjusted-rand-index": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "adjusted-sharpe-peizer-white": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

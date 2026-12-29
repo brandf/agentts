@@ -34523,6 +34523,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1238 adjusted-sharpe-peizer-white trap (sequence 2026-12-29b (PM) slice 4)
+
+**What.** `adjustedSharpePeizerWhite({name?, op, adjustedsharpefigures?, probe?})`
+durable named configure/query/status, exact Peizer-White skew/kurtosis-adjusted Sharpe ratio for adjustedsharpefigures parameters (Sharpe ratio, skewness, kurtosis) over configured adjustedsharpefigures (adjustedsharpe/sharpe/skewness/kurtosis journaled, adjustedsharpe exact, bad adjustedsharpefigures refused named) so an agent states an adjusted Sharpe of one point two one two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`adjusted-sharpe-peizer-white-configured` / `adjusted-sharpe-peizer-white-queried`
+/ `adjusted-sharpe-peizer-white-status`; a SIGKILL replay returns the stored result
+exactly once). Configure adjustedsharpefigures: [1.2, 0.5, 4.5] journaling
+adjustedsharpe:1.212000|sharpe:1.200000|skewness:0.500000|kurtosis:4.500000
+and adjustmentfactor=1.010000; query probe 1 returns adjustedsharpe 1.212000 exact (bad
+adjustedsharpefigures, bad probe refused; query before
+configure refused). Status reports the adjustedsharpe/adjustmentfactor or
+empty. Config carries adjustedsharpefigures/result/adjustmentfactor= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts adjusted-sharpe-peizer-white list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AdjustedSharpePeizerWhiteRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-adjusted-sharpe-peizer-white.ts`, section `adjusted-sharpe-peizer-white`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
