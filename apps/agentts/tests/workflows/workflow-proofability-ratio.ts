@@ -1,0 +1,74 @@
+// proofability-ratio trap test workflow (sequence 2026-12-25di slice 2).
+// Modes: basic/mock,
+// hostile (named refusals caught around a clean
+// act), direct-hostile, kill (act, park at a gate —
+// driver SIGKILLed, gate answered while dead,
+// restart replays exactly once, then on).
+import {
+  gate,
+  proofabilityRatio,
+  type ProofabilityRatioResult,
+  type ProofabilityRatioSpec,
+} from "../../src/agentts";
+
+declare function trap<I, O>(type: string, arg: unknown): O;
+
+export interface ProofabilityRatioInput { mode: string; label: string }
+export interface ProofabilityRatioOut { value: string; lines: string[] }
+
+function attempt(label: string, fn: () => unknown): string {
+  try {
+    const r = fn() as { status?: string };
+    return `${label} UNEXPECTED-OK status=${r?.status}`;
+  } catch (e) {
+    const rec = e as { name?: string; message?: string };
+    return `${label} ${rec.name ?? "Error"}: ${String(rec.message ?? e).slice(0, 300)}`;
+  }
+}
+function describe(r: ProofabilityRatioResult): string {
+  return `${r.name}:${r.op}:${r.status}:key=${r.key ?? "-"}:value=${r.value ?? "-"}:items=${r.items.join(",") || "-"}:total=${r.total}:count=${r.count}:changed=${r.changed}:config=${r.config.join(";") || "-"}:computations=${r.computations.join(";") || "-"}`;
+}
+
+export default function run(
+  input: ProofabilityRatioInput,
+): ProofabilityRatioOut {
+  const lines: string[] = [];
+  if (input.mode === "basic" || input.mode === "mock") {
+    lines.push(describe(proofabilityRatio({ name: "main", op: "configure", proofabilityfigures: [680, 1000, 390] })));
+    lines.push(describe(proofabilityRatio({ name: "main", op: "query", probe: 1 })));
+    lines.push(describe(proofabilityRatio({ name: "main", op: "status" })));
+    return { value: `${input.mode}:${lines[0]}`, lines };
+  }
+  if (input.mode === "hostile") {
+    lines.push(describe(proofabilityRatio({ name: "main", op: "configure", proofabilityfigures: [680, 1000, 390] })));
+    lines.push(attempt("bad-op", () => proofabilityRatio({ name: "main", op: "peek" } as unknown as ProofabilityRatioSpec)));
+    lines.push(attempt("reconfigure", () => proofabilityRatio({ name: "main", op: "configure", proofabilityfigures: [680, 1000, 390] })));
+    lines.push(attempt("query-before-configure", () => proofabilityRatio({ name: "fresh", op: "query", probe: 1 })));
+    lines.push(attempt("bad-proofabilityfigures", () => proofabilityRatio({ name: "other", op: "configure", proofabilityfigures: [] } as unknown as ProofabilityRatioSpec)));
+    lines.push(attempt("bad-probe", () => proofabilityRatio({ name: "main", op: "query", probe: 0 } as unknown as ProofabilityRatioSpec)));
+    lines.push(attempt("proofabilityfigures-on-query", () => proofabilityRatio({ name: "main", op: "query", proofabilityfigures: [680, 1000, 390], probe: 1 } as unknown as ProofabilityRatioSpec)));
+    lines.push(attempt("secret-name", () => proofabilityRatio({ name: "apiKey", op: "status" })));
+    lines.push(attempt("secret-field", () => proofabilityRatio({ name: "main", op: "status", password: "x" } as unknown as ProofabilityRatioSpec)));
+    lines.push(attempt("unknown-field", () => proofabilityRatio({ name: "main", op: "status", retries: 3 } as unknown as ProofabilityRatioSpec)));
+    lines.push(`clean ${describe(proofabilityRatio({ name: "main", op: "query", probe: 1 }))}`);
+    return { value: "hostile-done", lines };
+  }
+  if (input.mode === "direct-hostile") {
+    lines.push(describe(proofabilityRatio({ name: "main", op: "configure", proofabilityfigures: [680, 1000, 390] })));
+    lines.push(attempt("direct-garbage", () =>
+      trap<ProofabilityRatioSpec, ProofabilityRatioResult>("proofabilityRatio", "just-a-string")));
+    lines.push(attempt("direct-secret", () =>
+      trap<ProofabilityRatioSpec, ProofabilityRatioResult>("proofabilityRatio", { name: "main", op: "status", apiToken: "y" })));
+    lines.push(attempt("direct-bad-proofabilityfigures", () =>
+      trap<ProofabilityRatioSpec, ProofabilityRatioResult>("proofabilityRatio", { name: "other", op: "configure", proofabilityfigures: [] })));
+    lines.push(`clean ${describe(proofabilityRatio({ name: "main", op: "status" }))}`);
+    return { value: "direct-hostile-done", lines };
+  }
+  if (input.mode === "kill") {
+    lines.push(describe(proofabilityRatio({ name: "main", op: "configure", proofabilityfigures: [680, 1000, 390] })));
+    const g = gate({ question: "finish proofability-ratio?" });
+    const status = proofabilityRatio({ name: "main", op: "query", probe: 1 });
+    return { value: `kill:${g.answer}:${describe(status)}`, lines };
+  }
+  throw new Error(`unknown mode ${input.mode}`);
+}

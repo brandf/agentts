@@ -10924,6 +10924,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "proofability-ratio",
+   "file": "tests/test-proofability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "proofability-ratio trap suite (sequence 2026-12-25di slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
