@@ -10951,6 +10951,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "diceability-ratio",
+   "file": "tests/test-diceability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "diceability-ratio trap suite (sequence 2026-12-25di slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
