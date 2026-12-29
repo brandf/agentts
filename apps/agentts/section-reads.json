@@ -2884,6 +2884,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-kimura-fixation-probability.ts"
     ],
+    "kingman-waiting-approximation": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-kingman-waiting-approximation.ts"
+    ],
     "kleiber-metabolic-rate": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-kleiber-metabolic-rate.ts"
@@ -14183,6 +14187,18 @@
       "unresolved path segments: queue.json"
     ],
     "kimura-fixation-probability": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "kingman-waiting-approximation": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

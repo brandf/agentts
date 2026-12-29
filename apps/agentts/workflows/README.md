@@ -34123,6 +34123,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1222 kingman-waiting-approximation trap (sequence 2026-12-28 (PM) slice 2)
+
+**What.** `kingmanWaitingApproximation({name?, op, kingmanfigures?, probe?})`
+durable named configure/query/status, exact Kingman G/G/1 mean queue wait for kingmanfigures parameters (utilization, arrival squared coefficient of variation, service squared coefficient of variation, mean service time) over configured kingmanfigures (kingmanwait/utilization/arrivalcvsquared/servicecvsquared journaled, kingmanwait exact, bad kingmanfigures refused named) so an agent states a mean wait of six time units at eighty percent utilization, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kingman-waiting-approximation-configured` / `kingman-waiting-approximation-queried`
+/ `kingman-waiting-approximation-status`; a SIGKILL replay returns the stored result
+exactly once). Configure kingmanfigures: [0.8, 1, 0.5, 2] journaling
+kingmanwait:6.000000|utilization:0.800000|arrivalcvsquared:1.000000|servicecvsquared:0.500000
+and variabilityfactor=0.750000; query probe 1 returns kingmanwait 6.000000 exact (bad
+kingmanfigures, bad probe refused; query before
+configure refused). Status reports the kingmanwait/variabilityfactor or
+empty. Config carries kingmanfigures/result/variabilityfactor= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kingman-waiting-approximation list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KingmanWaitingApproximationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kingman-waiting-approximation.ts`, section `kingman-waiting-approximation`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
