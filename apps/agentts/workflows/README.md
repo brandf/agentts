@@ -35323,6 +35323,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1270 average-drawdown trap (sequence 2026-12-29g (PM) slice 1)
+
+**What.** `averageDrawdown({name?, op, avgdrawfigures?, probe?})`
+durable named configure/query/status, exact Average drawdown for avgdrawfigures parameters (total drawdown depth, drawdown episodes) over configured avgdrawfigures (averagedrawdown|totaldrawdown|episodes|drawdownspread journaled, averagedrawdown exact, bad avgdrawfigures refused named) so an agent states an average drawdown of zero point one two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`average-drawdown-configured` / `average-drawdown-queried`
+/ `average-drawdown-status`; a SIGKILL replay returns the stored result
+exactly once). Configure avgdrawfigures: [0.36, 3] journaling
+averagedrawdown:0.120000|totaldrawdown:0.360000|episodes:3.000000|drawdownspread:0.240000
+and drawdownspread=0.240000; query probe 1 returns averagedrawdown 0.120000 exact (bad
+avgdrawfigures, bad probe refused; query before
+configure refused). Status reports the averagedrawdown/drawdownspread or
+empty. Config carries avgdrawfigures/result/drawdownspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts average-drawdown list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AverageDrawdownRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-average-drawdown.ts`, section `average-drawdown`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
