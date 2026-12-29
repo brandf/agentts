@@ -1669,6 +1669,7 @@ function usage(): never {
   agentts grindability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (grindability-ratio trap, sequence 2026-12-25dj slice 3: list a run's journaled grindability-ratio records — workflows grindabilityRatio({name?, op, grindabilityfigures?, probe?}) durable named configure/query/status, exact Grindability ratio for grindabilityfigures parameters (grindable items over total items, with ground items over those total items) over configured grindabilityfigures (grindabilityratio/grindableitems/totalitems/grounditems journaled, grindabilityratio exact, bad grindabilityfigures refused named) so an agent states a Grindability ratio of seventy eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts siftability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (siftability-ratio trap, sequence 2026-12-25dj slice 4: list a run's journaled siftability-ratio records — workflows siftabilityRatio({name?, op, siftabilityfigures?, probe?}) durable named configure/query/status, exact Siftability ratio for siftabilityfigures parameters (siftable items over total items, with sifted items over those total items) over configured siftabilityfigures (siftabilityratio/siftableitems/totalitems/sifteditems journaled, siftabilityratio exact, bad siftabilityfigures refused named) so an agent states a Siftability ratio of sixty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts whiskability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (whiskability-ratio trap, sequence 2026-12-25dj slice 5: list a run's journaled whiskability-ratio records — workflows whiskabilityRatio({name?, op, whiskabilityfigures?, probe?}) durable named configure/query/status, exact Whiskability ratio for whiskabilityfigures parameters (whiskable items over total items, with whisked items over those total items) over configured whiskabilityfigures (whiskabilityratio/whiskableitems/totalitems/whiskeditems journaled, whiskabilityratio exact, bad whiskabilityfigures refused named) so an agent states a Whiskability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts stirrability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (stirrability-ratio trap, sequence 2026-12-25dj slice 6: list a run's journaled stirrability-ratio records — workflows stirrabilityRatio({name?, op, stirrabilityfigures?, probe?}) durable named configure/query/status, exact Stirrability ratio for stirrabilityfigures parameters (stirrable items over total items, with stirred items over those total items) over configured stirrabilityfigures (stirrabilityratio/stirrableitems/totalitems/stirreditems journaled, stirrabilityratio exact, bad stirrabilityfigures refused named) so an agent states a Stirrability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -58196,6 +58197,54 @@ async function cmdWhiskabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Stirrability ratio list (sequence 2026-12-25dj slice 6):
+ * a run's journaled stirrability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdStirrabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`stirrability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listStirrabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "stirrability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no stirrability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`stirrability-ratio "${e.name}" ${e.op} ${e.stirrabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -62755,6 +62804,8 @@ async function main(): Promise<number> {
         return await cmdSiftabilityRatio(args);
       case "whiskability-ratio":
         return await cmdWhiskabilityRatio(args);
+      case "stirrability-ratio":
+        return await cmdStirrabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
