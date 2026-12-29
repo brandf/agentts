@@ -11014,6 +11014,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "whiskability-ratio",
+   "file": "tests/test-whiskability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "whiskability-ratio trap suite (sequence 2026-12-25dj slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
