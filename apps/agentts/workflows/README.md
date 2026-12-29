@@ -34748,6 +34748,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1247 gain-loss-ratio trap (sequence 2026-12-29c (PM) slice 6)
+
+**What.** `gainLossRatio({name?, op, gainlossfigures?, probe?})`
+durable named configure/query/status, exact Gain-loss ratio for gainlossfigures parameters (mean gain above threshold, mean loss below threshold) over configured gainlossfigures (gainloss|meangain|meanloss|gainspread journaled, gainloss exact, bad gainlossfigures refused named) so an agent states a gain-loss ratio of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`gain-loss-ratio-configured` / `gain-loss-ratio-queried`
+/ `gain-loss-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure gainlossfigures: [0.12, 0.04] journaling
+gainloss:3.000000|meangain:0.120000|meanloss:0.040000|gainspread:0.080000
+and gainspread=0.080000; query probe 1 returns gainloss 3.000000 exact (bad
+gainlossfigures, bad probe refused; query before
+configure refused). Status reports the gainloss/gainspread or
+empty. Config carries gainlossfigures/result/gainspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts gain-loss-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GainLossRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gain-loss-ratio.ts`, section `gain-loss-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
