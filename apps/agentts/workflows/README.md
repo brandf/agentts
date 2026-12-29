@@ -34498,6 +34498,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1237 stutzer-index trap (sequence 2026-12-29b (PM) slice 3)
+
+**What.** `stutzerIndex({name?, op, stutzerfigures?, probe?})`
+durable named configure/query/status, exact Stutzer decay-rate index (half the squared Sharpe ratio for normal excess returns) for stutzerfigures parameters (mean excess return, variance) over configured stutzerfigures (stutzerindex/meanexcess/variance/sharpe journaled, stutzerindex exact, bad stutzerfigures refused named) so an agent states a Stutzer index of zero point zero eight, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`stutzer-index-configured` / `stutzer-index-queried`
+/ `stutzer-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure stutzerfigures: [0.08, 0.04] journaling
+stutzerindex:0.080000|meanexcess:0.080000|variance:0.040000|sharpe:0.400000
+and sharpe=0.400000; query probe 1 returns stutzerindex 0.080000 exact (bad
+stutzerfigures, bad probe refused; query before
+configure refused). Status reports the stutzerindex/sharpe or
+empty. Config carries stutzerfigures/result/sharpe= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts stutzer-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `StutzerIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-stutzer-index.ts`, section `stutzer-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

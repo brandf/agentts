@@ -1254,6 +1254,7 @@ export const WRAPPER_NAMES = new Set([
   "pegRatio",
   "farinelliTibilettiRatio",
   "bernardoLedoitRatio",
+  "stutzerIndex",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2434,6 +2435,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   pegRatio: ["PegRatioSpec", "PegRatioResult"],
   farinelliTibilettiRatio: ["FarinelliTibilettiRatioSpec", "FarinelliTibilettiRatioResult"],
   bernardoLedoitRatio: ["BernardoLedoitRatioSpec", "BernardoLedoitRatioResult"],
+  stutzerIndex: ["StutzerIndexSpec", "StutzerIndexResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
