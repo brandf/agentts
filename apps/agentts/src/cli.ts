@@ -1723,6 +1723,7 @@ function usage(): never {
   agentts average-drawdown list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (average-drawdown trap, sequence 2026-12-29g (PM) slice 1: list a run's journaled average-drawdown records — workflows averageDrawdown({name?, op, avgdrawfigures?, probe?}) durable named configure/query/status, exact Average drawdown for avgdrawfigures parameters (total drawdown depth, drawdown episodes) over configured avgdrawfigures (averagedrawdown|totaldrawdown|episodes|drawdownspread journaled, averagedrawdown exact, bad avgdrawfigures refused named) so an agent states an average drawdown of zero point one two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts conditional-drawdown-at-risk list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (conditional-drawdown-at-risk trap, sequence 2026-12-29g (PM) slice 2: list a run's journaled conditional-drawdown-at-risk records — workflows conditionalDrawdownAtRisk({name?, op, cdarfigures?, probe?}) durable named configure/query/status, exact Conditional drawdown at risk for cdarfigures parameters (tail drawdown sum, tail observations) over configured cdarfigures (conditionaldrawdownatrisk|taildrawdown|tailcount|tailspread journaled, conditionaldrawdownatrisk exact, bad cdarfigures refused named) so an agent states a conditional drawdown at risk of zero point one five, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts drawdown-at-risk list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (drawdown-at-risk trap, sequence 2026-12-29g (PM) slice 3: list a run's journaled drawdown-at-risk records — workflows drawdownAtRisk({name?, op, darfigures?, probe?}) durable named configure/query/status, exact Drawdown at risk for darfigures parameters (peak value, trough quantile value) over configured darfigures (drawdownatrisk|peakvalue|troughvalue|drawdownamount journaled, drawdownatrisk exact, bad darfigures refused named) so an agent states a drawdown at risk of zero point one five, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts max-drawdown-duration list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (max-drawdown-duration trap, sequence 2026-12-29g (PM) slice 4: list a run's journaled max-drawdown-duration records — workflows maxDrawdownDuration({name?, op, maxdurfigures?, probe?}) durable named configure/query/status, exact Max drawdown duration for maxdurfigures parameters (longest decline days, longest recovery days) over configured maxdurfigures (maxdrawdownduration|declinedays|recoverydays|durationratio journaled, maxdrawdownduration exact, bad maxdurfigures refused named) so an agent states a max drawdown duration of one hundred days, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -60842,6 +60843,54 @@ async function cmdDrawdownAtRisk(args: string[]): Promise<number> {
   }
 }
 
+/** Max drawdown duration list (sequence 2026-12-29g (PM) slice 4):
+ * a run's journaled max-drawdown-duration records. Flag
+ * discipline matches lineage. */
+async function cmdMaxDrawdownDuration(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`max-drawdown-duration refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listMaxDrawdownDuration(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "max-drawdown-duration": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no max-drawdown-duration for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`max-drawdown-duration "${e.name}" ${e.op} ${e.maxDrawdownDurationStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -65509,6 +65558,8 @@ async function main(): Promise<number> {
         return await cmdConditionalDrawdownAtRisk(args);
       case "drawdown-at-risk":
         return await cmdDrawdownAtRisk(args);
+      case "max-drawdown-duration":
+        return await cmdMaxDrawdownDuration(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
