@@ -11518,6 +11518,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "pain-duration",
+   "file": "tests/test-pain-duration.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "pain-duration trap suite (sequence 2026-12-29g (PM) slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

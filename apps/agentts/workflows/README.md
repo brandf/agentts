@@ -35423,6 +35423,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1274 pain-duration trap (sequence 2026-12-29g (PM) slice 5)
+
+**What.** `painDuration({name?, op, painfigures?, probe?})`
+durable named configure/query/status, exact Pain duration for painfigures parameters (total pain days, pain episodes) over configured painfigures (painduration|totalpaindays|painepisodes|painspread journaled, painduration exact, bad painfigures refused named) so an agent states a pain duration of thirty days, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`pain-duration-configured` / `pain-duration-queried`
+/ `pain-duration-status`; a SIGKILL replay returns the stored result
+exactly once). Configure painfigures: [120, 4] journaling
+painduration:30.000000|totalpaindays:120.000000|painepisodes:4.000000|painspread:90.000000
+and painspread=90.000000; query probe 1 returns painduration 30.000000 exact (bad
+painfigures, bad probe refused; query before
+configure refused). Status reports the painduration/painspread or
+empty. Config carries painfigures/result/painspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts pain-duration list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PainDurationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pain-duration.ts`, section `pain-duration`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
