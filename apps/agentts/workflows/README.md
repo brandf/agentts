@@ -34573,6 +34573,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1240 deflated-sharpe-ratio trap (sequence 2026-12-29b (PM) slice 6)
+
+**What.** `deflatedSharpeRatio({name?, op, dsrfigures?, probe?})`
+durable named configure/query/status, exact deflated Sharpe ratio (probabilistic Sharpe against the expected maximum Sharpe under the trial count, normal CDF of the corrected z statistic) for dsrfigures parameters (Sharpe ratio, expected maximum Sharpe, observations, skewness, kurtosis, trials) over configured dsrfigures (dsr/sharpe/expectedmaxsharpe/trials journaled, dsr exact, bad dsrfigures refused named) so an agent states a deflated Sharpe ratio of about ninety eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`deflated-sharpe-ratio-configured` / `deflated-sharpe-ratio-queried`
+/ `deflated-sharpe-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure dsrfigures: [2, 1, 17, 0.5, 5, 50] journaling
+dsr:0.977250|sharpe:2.000000|expectedmaxsharpe:1.000000|trials:50.000000
+and zstatistic=2.000000; query probe 1 returns dsr 0.977250 exact (bad
+dsrfigures, bad probe refused; query before
+configure refused). Status reports the dsr/zstatistic or
+empty. Config carries dsrfigures/result/zstatistic= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts deflated-sharpe-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DeflatedSharpeRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-deflated-sharpe-ratio.ts`, section `deflated-sharpe-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

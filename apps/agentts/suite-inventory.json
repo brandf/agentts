@@ -11212,6 +11212,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "deflated-sharpe-ratio",
+   "file": "tests/test-deflated-sharpe-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "deflated-sharpe-ratio trap suite (sequence 2026-12-29b (PM) slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
