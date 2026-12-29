@@ -33798,6 +33798,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1209 kneadability-ratio trap (sequence 2026-12-25di slice 3)
+
+**What.** `kneadabilityRatio({name?, op, kneadabilityfigures?, probe?})`
+durable named configure/query/status, exact Kneadability ratio for kneadabilityfigures parameters (kneadable items over total items, with kneaded items over those total items) over configured kneadabilityfigures (kneadabilityratio/kneadableitems/totalitems/kneadeditems journaled, kneadabilityratio exact, bad kneadabilityfigures refused named) so an agent states a Kneadability ratio of eighty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kneadability-ratio-configured` / `kneadability-ratio-queried`
+/ `kneadability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure kneadabilityfigures: [810, 1000, 540] journaling
+kneadabilityratio:0.810000|kneadableitems:810.000000|totalitems:1000.000000|kneadeditems:540.000000
+and kneadedtototal=0.540000; query probe 1 returns kneadabilityratio 0.810000 exact (bad
+kneadabilityfigures, bad probe refused; query before
+configure refused). Status reports the kneadabilityratio/kneadedtototal or
+empty. Config carries kneadabilityfigures/result/kneadedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kneadability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KneadabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kneadability-ratio.ts`, section `kneadability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
