@@ -35598,6 +35598,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1281 downside-frequency trap (sequence 2026-12-29h (PM) slice 5)
+
+**What.** `downsideFrequency({name?, op, downfreqfigures?, probe?})`
+durable named configure/query/status, exact Downside frequency for downfreqfigures parameters (below-threshold observations, total observations) over configured downfreqfigures (downsidefrequency|downsidecount|totalcount|upsidecount journaled, downsidefrequency exact, bad downfreqfigures refused named) so an agent states a downside frequency of zero point two five, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`downside-frequency-configured` / `downside-frequency-queried`
+/ `downside-frequency-status`; a SIGKILL replay returns the stored result
+exactly once). Configure downfreqfigures: [24, 96] journaling
+downsidefrequency:0.250000|downsidecount:24.000000|totalcount:96.000000|upsidecount:72.000000
+and upsidecount=72.000000; query probe 1 returns downsidefrequency 0.250000 exact (bad
+downfreqfigures, bad probe refused; query before
+configure refused). Status reports the downsidefrequency/upsidecount or
+empty. Config carries downfreqfigures/result/upsidecount= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts downside-frequency list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DownsideFrequencyRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-downside-frequency.ts`, section `downside-frequency`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
