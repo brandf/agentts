@@ -1269,6 +1269,7 @@ export const WRAPPER_NAMES = new Set([
   "cerRatio",
   "uprRatio",
   "hpmRatio",
+  "lpmRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2464,6 +2465,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   cerRatio: ["CerRatioSpec", "CerRatioResult"],
   uprRatio: ["UprRatioSpec", "UprRatioResult"],
   hpmRatio: ["HpmRatioSpec", "HpmRatioResult"],
+  lpmRatio: ["LpmRatioSpec", "LpmRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

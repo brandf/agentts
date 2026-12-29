@@ -34873,6 +34873,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1252 lpm-ratio trap (sequence 2026-12-29d (PM) slice 4)
+
+**What.** `lpmRatio({name?, op, lpmfigures?, probe?})`
+durable named configure/query/status, exact Lower-partial-moment ratio for lpmfigures parameters (lower partial moment below threshold, total partial moment) over configured lpmfigures (lpmratio|lowerpartialmoment|totalpartialmoment|lpmresidual journaled, lpmratio exact, bad lpmfigures refused named) so an agent states a lower-partial-moment ratio of zero point five, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`lpm-ratio-configured` / `lpm-ratio-queried`
+/ `lpm-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure lpmfigures: [0.06, 0.12] journaling
+lpmratio:0.500000|lowerpartialmoment:0.060000|totalpartialmoment:0.120000|lpmresidual:0.060000
+and lpmresidual=0.060000; query probe 1 returns lpmratio 0.500000 exact (bad
+lpmfigures, bad probe refused; query before
+configure refused). Status reports the lpmratio/lpmresidual or
+empty. Config carries lpmfigures/result/lpmresidual= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts lpm-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LpmRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-lpm-ratio.ts`, section `lpm-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
