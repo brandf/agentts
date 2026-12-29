@@ -11464,6 +11464,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "ulcer-performance-index",
+   "file": "tests/test-ulcer-performance-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "ulcer-performance-index trap suite (sequence 2026-12-29f (PM) slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

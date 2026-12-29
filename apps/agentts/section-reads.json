@@ -5577,6 +5577,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-ulcer-index.ts"
     ],
+    "ulcer-performance-index": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-ulcer-performance-index.ts"
+    ],
     "umap": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-umap.ts"
@@ -21930,6 +21934,18 @@
       "unresolved path segments: queue.json"
     ],
     "ulcer-index": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "ulcer-performance-index": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
