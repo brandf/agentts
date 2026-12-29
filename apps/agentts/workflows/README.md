@@ -34698,6 +34698,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1245 kappa-4-ratio trap (sequence 2026-12-29c (PM) slice 4)
+
+**What.** `kappa4Ratio({name?, op, kappa4figures?, probe?})`
+durable named configure/query/status, exact Kappa-4 ratio for kappa4figures parameters (excess return over threshold, fourth lower partial moment) over configured kappa4figures (kappa4|excessreturn|lpm4|lpm4root journaled, kappa4 exact, bad kappa4figures refused named) so an agent states a kappa-4 ratio of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kappa-4-ratio-configured` / `kappa-4-ratio-queried`
+/ `kappa-4-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure kappa4figures: [0.9, 0.0081] journaling
+kappa4:3.000000|excessreturn:0.900000|lpm4:0.008100|lpm4root:0.300000
+and lpm4root=0.300000; query probe 1 returns kappa4 3.000000 exact (bad
+kappa4figures, bad probe refused; query before
+configure refused). Status reports the kappa4/lpm4root or
+empty. Config carries kappa4figures/result/lpm4root= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kappa-4-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `Kappa4RatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kappa-4-ratio.ts`, section `kappa-4-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
