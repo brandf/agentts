@@ -10861,6 +10861,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "jarringability-ratio",
+   "file": "tests/test-jarringability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "jarringability-ratio trap suite (sequence 2026-12-25dh slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
