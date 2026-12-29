@@ -34248,6 +34248,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1227 cash-or-nothing-call trap (sequence 2026-12-28 (PM) slice 7)
+
+**What.** `cashOrNothingCall({name?, op, cashfigures?, probe?})`
+durable named configure/query/status, exact cash-or-nothing binary call price for cashfigures parameters (spot, strike, years to expiry, risk-free rate, volatility, fixed payout; substituted for kelly-criterion-fraction, already present as kelly-criterion) over configured cashfigures (callprice/dtwo/payout/spot journaled, callprice exact, bad cashfigures refused named) so an agent states a binary call price of about five thirty two for a ten payout at the money, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cash-or-nothing-call-configured` / `cash-or-nothing-call-queried`
+/ `cash-or-nothing-call-status`; a SIGKILL replay returns the stored result
+exactly once). Configure cashfigures: [100, 100, 1, 0.05, 0.2, 10] journaling
+callprice:5.323248|dtwo:0.150000|payout:10.000000|spot:100.000000
+and exerciseprobability=0.559618; query probe 1 returns callprice 5.323248 exact (bad
+cashfigures, bad probe refused; query before
+configure refused). Status reports the callprice/exerciseprobability or
+empty. Config carries cashfigures/result/exerciseprobability= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cash-or-nothing-call list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CashOrNothingCallRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cash-or-nothing-call.ts`, section `cash-or-nothing-call`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

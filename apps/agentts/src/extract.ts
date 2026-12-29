@@ -1244,6 +1244,7 @@ export const WRAPPER_NAMES = new Set([
   "putCallParity",
   "pollaczekKhinchineWaiting",
   "valueAtRiskParametric",
+  "cashOrNothingCall",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2414,6 +2415,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   putCallParity: ["PutCallParitySpec", "PutCallParityResult"],
   pollaczekKhinchineWaiting: ["PollaczekKhinchineWaitingSpec", "PollaczekKhinchineWaitingResult"],
   valueAtRiskParametric: ["ValueAtRiskParametricSpec", "ValueAtRiskParametricResult"],
+  cashOrNothingCall: ["CashOrNothingCallSpec", "CashOrNothingCallResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

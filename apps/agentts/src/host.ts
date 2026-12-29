@@ -1230,6 +1230,7 @@ import {
   resolvePutCallParityTrap,
   resolvePollaczekKhinchineWaitingTrap,
   resolveValueAtRiskParametricTrap,
+  resolveCashOrNothingCallTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -36471,6 +36472,30 @@ export class Host {
       }));
   }
 
+  /** Queryable cash-or-nothing-call (sequence 2026-12-28 (PM) slice 7):
+   * journaled cash-or-nothing-call-configured, cash-or-nothing-call-queried, cash-or-nothing-call-status records, optionally filtered by name. */
+  listCashOrNothingCall(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`cash-or-nothing-call refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`cash-or-nothing-call refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["cash-or-nothing-call-configured", "cash-or-nothing-call-queried", "cash-or-nothing-call-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        cashOrNothingCallStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -45239,6 +45264,11 @@ export class Host {
         // Value at risk parametric trap (sequence 2026-12-28 (PM) slice 6):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveValueAtRiskParametricTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "cashOrNothingCall": {
+        // Cash or nothing call trap (sequence 2026-12-28 (PM) slice 7):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveCashOrNothingCallTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
