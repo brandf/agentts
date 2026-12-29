@@ -34273,6 +34273,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1228 kappa-ratio trap (sequence 2026-12-29 (PM) slice 1)
+
+**What.** `kappaRatio({name?, op, kappafigures?, probe?})`
+durable named configure/query/status, exact kappa ratio for kappafigures parameters (mean return, threshold return, lower partial moment, order; substituted for sortino-ratio, already present) over configured kappafigures (kappavalue/excessreturn/lowerpartialmoment/order journaled, kappavalue exact, bad kappafigures refused named) so an agent states a kappa ratio of two point five at order two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kappa-ratio-configured` / `kappa-ratio-queried`
+/ `kappa-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure kappafigures: [0.12, 0.02, 0.0016, 2] journaling
+kappavalue:2.500000|excessreturn:0.100000|lowerpartialmoment:0.001600|order:2.000000
+and denominator=0.040000; query probe 1 returns kappavalue 2.500000 exact (bad
+kappafigures, bad probe refused; query before
+configure refused). Status reports the kappavalue/denominator or
+empty. Config carries kappafigures/result/denominator= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kappa-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KappaRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kappa-ratio.ts`, section `kappa-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

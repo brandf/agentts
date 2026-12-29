@@ -2864,6 +2864,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-kaplan-meier.ts"
     ],
+    "kappa-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-kappa-ratio.ts"
+    ],
     "karatsuba-multiplication": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-karatsuba-multiplication.ts"
@@ -14147,6 +14151,18 @@
       "unresolved path segments: queue.json"
     ],
     "kaplan-meier": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "kappa-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
