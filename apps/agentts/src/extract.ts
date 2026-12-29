@@ -1303,6 +1303,7 @@ export const WRAPPER_NAMES = new Set([
   "tailGainLossRatio",
   "cornishFisherVar",
   "modifiedVar",
+  "historicalVar",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2532,6 +2533,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   tailGainLossRatio: ["TailGainLossRatioSpec", "TailGainLossRatioResult"],
   cornishFisherVar: ["CornishFisherVarSpec", "CornishFisherVarResult"],
   modifiedVar: ["ModifiedVarSpec", "ModifiedVarResult"],
+  historicalVar: ["HistoricalVarSpec", "HistoricalVarResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

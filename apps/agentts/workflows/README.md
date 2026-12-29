@@ -35723,6 +35723,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1286 historical-var trap (sequence 2026-12-29i (PM) slice 3)
+
+**What.** `historicalVar({name?, op, histvarfigures?, probe?})`
+durable named configure/query/status, exact Historical VaR for histvarfigures parameters (historical loss sum, observations) over configured histvarfigures (historicalvar|histlosssum|observations|histspread journaled, historicalvar exact, bad histvarfigures refused named) so an agent states a historical VaR of zero point zero nine, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`historical-var-configured` / `historical-var-queried`
+/ `historical-var-status`; a SIGKILL replay returns the stored result
+exactly once). Configure histvarfigures: [0.45, 5] journaling
+historicalvar:0.090000|histlosssum:0.450000|observations:5.000000|histspread:0.360000
+and histspread=0.360000; query probe 1 returns historicalvar 0.090000 exact (bad
+histvarfigures, bad probe refused; query before
+configure refused). Status reports the historicalvar/histspread or
+empty. Config carries histvarfigures/result/histspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts historical-var list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HistoricalVarRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-historical-var.ts`, section `historical-var`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
