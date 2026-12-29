@@ -34373,6 +34373,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1232 beneish-m-score trap (sequence 2026-12-29 (PM) slice 5)
+
+**What.** `beneishMScore({name?, op, beneishfigures?, probe?})`
+durable named configure/query/status, exact Beneish M score for beneishfigures parameters (DSRI, GMI, AQI, SGI, DEPI, SGAI, TATA, LVGI; substituted for modigliani-risk-adjusted-performance, already present) over configured beneishfigures (mscore/dsri/sgi/tata journaled, mscore exact, bad beneishfigures refused named) so an agent states an M score of about minus two point two five, below the manipulation threshold, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`beneish-m-score-configured` / `beneish-m-score-queried`
+/ `beneish-m-score-status`; a SIGKILL replay returns the stored result
+exactly once). Configure beneishfigures: [1, 1, 1, 1, 1, 1, 0.05, 1] journaling
+mscore:-2.246050|dsri:1.000000|sgi:1.000000|tata:0.050000
+and thresholdgap=-0.466050; query probe 1 returns mscore -2.246050 exact (bad
+beneishfigures, bad probe refused; query before
+configure refused). Status reports the mscore/thresholdgap or
+empty. Config carries beneishfigures/result/thresholdgap= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts beneish-m-score list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BeneishMScoreRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-beneish-m-score.ts`, section `beneish-m-score`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
