@@ -1305,6 +1305,7 @@ export const WRAPPER_NAMES = new Set([
   "modifiedVar",
   "historicalVar",
   "monteCarloVar",
+  "deltaNormalVar",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2536,6 +2537,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   modifiedVar: ["ModifiedVarSpec", "ModifiedVarResult"],
   historicalVar: ["HistoricalVarSpec", "HistoricalVarResult"],
   monteCarloVar: ["MonteCarloVarSpec", "MonteCarloVarResult"],
+  deltaNormalVar: ["DeltaNormalVarSpec", "DeltaNormalVarResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

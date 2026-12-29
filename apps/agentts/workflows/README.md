@@ -35773,6 +35773,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1288 delta-normal-var trap (sequence 2026-12-29i (PM) slice 5)
+
+**What.** `deltaNormalVar({name?, op, dnvarfigures?, probe?})`
+durable named configure/query/status, exact Delta-normal VaR for dnvarfigures parameters (delta loss sum, positions) over configured dnvarfigures (deltanormalvar|deltalosssum|positions|deltaspread journaled, deltanormalvar exact, bad dnvarfigures refused named) so an agent states a delta-normal VaR of zero point one four, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`delta-normal-var-configured` / `delta-normal-var-queried`
+/ `delta-normal-var-status`; a SIGKILL replay returns the stored result
+exactly once). Configure dnvarfigures: [0.56, 4] journaling
+deltanormalvar:0.140000|deltalosssum:0.560000|positions:4.000000|deltaspread:0.420000
+and deltaspread=0.420000; query probe 1 returns deltanormalvar 0.140000 exact (bad
+dnvarfigures, bad probe refused; query before
+configure refused). Status reports the deltanormalvar/deltaspread or
+empty. Config carries dnvarfigures/result/deltaspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts delta-normal-var list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DeltaNormalVarRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-delta-normal-var.ts`, section `delta-normal-var`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
