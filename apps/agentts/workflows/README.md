@@ -34448,6 +34448,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1235 farinelli-tibiletti-ratio trap (sequence 2026-12-29b (PM) slice 1)
+
+**What.** `farinelliTibilettiRatio({name?, op, farinellifigures?, probe?})`
+durable named configure/query/status, exact Farinelli-Tibiletti ratio for farinellifigures parameters (mean upside excess over threshold, downside second moment below threshold) over configured farinellifigures (farinelliratio/upsidemean/downsidedeviation/downsidesecondmoment journaled, farinelliratio exact, bad farinellifigures refused named) so an agent states a Farinelli-Tibiletti ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`farinelli-tibiletti-ratio-configured` / `farinelli-tibiletti-ratio-queried`
+/ `farinelli-tibiletti-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure farinellifigures: [0.08, 0.0016] journaling
+farinelliratio:2.000000|upsidemean:0.080000|downsidedeviation:0.040000|downsidesecondmoment:0.001600
+and downsidevariance=0.001600; query probe 1 returns farinelliratio 2.000000 exact (bad
+farinellifigures, bad probe refused; query before
+configure refused). Status reports the farinelliratio/downsidevariance or
+empty. Config carries farinellifigures/result/downsidevariance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts farinelli-tibiletti-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FarinelliTibilettiRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-farinelli-tibiletti-ratio.ts`, section `farinelli-tibiletti-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

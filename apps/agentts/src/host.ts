@@ -1238,6 +1238,7 @@ import {
   resolveBeneishMScoreTrap,
   resolveGrahamNumberTrap,
   resolvePegRatioTrap,
+  resolveFarinelliTibilettiRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -36671,6 +36672,30 @@ export class Host {
       }));
   }
 
+  /** Queryable farinelli-tibiletti-ratio (sequence 2026-12-29b (PM) slice 1):
+   * journaled farinelli-tibiletti-ratio-configured, farinelli-tibiletti-ratio-queried, farinelli-tibiletti-ratio-status records, optionally filtered by name. */
+  listFarinelliTibilettiRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`farinelli-tibiletti-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`farinelli-tibiletti-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["farinelli-tibiletti-ratio-configured", "farinelli-tibiletti-ratio-queried", "farinelli-tibiletti-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        farinelliTibilettiRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -45479,6 +45504,11 @@ export class Host {
         // PEG ratio trap (sequence 2026-12-29 (PM) slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolvePegRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "farinelliTibilettiRatio": {
+        // Farinelli-Tibiletti ratio trap (sequence 2026-12-29b (PM) slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveFarinelliTibilettiRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
