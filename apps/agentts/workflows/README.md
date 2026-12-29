@@ -35123,6 +35123,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1262 recovery-factor trap (sequence 2026-12-29e (PM) slice 7)
+
+**What.** `recoveryFactor({name?, op, recoveryfigures?, probe?})`
+durable named configure/query/status, exact Recovery factor for recoveryfigures parameters (net profit, maximum drawdown) over configured recoveryfigures (recoveryfactor|netprofit|maxdrawdown|recoveryspread journaled, recoveryfactor exact, bad recoveryfigures refused named) so an agent states a recovery factor of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`recovery-factor-configured` / `recovery-factor-queried`
+/ `recovery-factor-status`; a SIGKILL replay returns the stored result
+exactly once). Configure recoveryfigures: [0.36, 0.12] journaling
+recoveryfactor:3.000000|netprofit:0.360000|maxdrawdown:0.120000|recoveryspread:0.240000
+and recoveryspread=0.240000; query probe 1 returns recoveryfactor 3.000000 exact (bad
+recoveryfigures, bad probe refused; query before
+configure refused). Status reports the recoveryfactor/recoveryspread or
+empty. Config carries recoveryfigures/result/recoveryspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts recovery-factor list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RecoveryFactorRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-recovery-factor.ts`, section `recovery-factor`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

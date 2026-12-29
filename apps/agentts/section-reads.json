@@ -4413,6 +4413,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-recoverability-ratio.ts"
     ],
+    "recovery-factor": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-recovery-factor.ts"
+    ],
     "red-black-tree": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-red-black-tree.ts"
@@ -18441,6 +18445,18 @@
       "unresolved path segments: queue.json"
     ],
     "recoverability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "recovery-factor": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
