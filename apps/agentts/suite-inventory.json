@@ -11122,6 +11122,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "tobin-q",
+   "file": "tests/test-tobin-q.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "tobin-q trap suite (sequence 2026-12-29 (PM) slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

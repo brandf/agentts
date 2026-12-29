@@ -34323,6 +34323,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1230 tobin-q trap (sequence 2026-12-29 (PM) slice 3)
+
+**What.** `tobinQ({name?, op, tobinfigures?, probe?})`
+durable named configure/query/status, exact Tobin Q for tobinfigures parameters (market value, replacement cost; substituted for information-ratio, already present) over configured tobinfigures (tobinq/marketvalue/replacementcost/premium journaled, tobinq exact, bad tobinfigures refused named) so an agent states a Tobin Q of one point five, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`tobin-q-configured` / `tobin-q-queried`
+/ `tobin-q-status`; a SIGKILL replay returns the stored result
+exactly once). Configure tobinfigures: [1500, 1000] journaling
+tobinq:1.500000|marketvalue:1500.000000|replacementcost:1000.000000|premium:500.000000
+and premiumfraction=0.500000; query probe 1 returns tobinq 1.500000 exact (bad
+tobinfigures, bad probe refused; query before
+configure refused). Status reports the tobinq/premiumfraction or
+empty. Config carries tobinfigures/result/premiumfraction= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts tobin-q list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TobinQRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-tobin-q.ts`, section `tobin-q`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
