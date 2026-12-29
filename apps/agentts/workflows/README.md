@@ -35648,6 +35648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1283 tail-gain-loss-ratio trap (sequence 2026-12-29h (PM) slice 7)
+
+**What.** `tailGainLossRatio({name?, op, tailglfigures?, probe?})`
+durable named configure/query/status, exact Tail gain loss ratio for tailglfigures parameters (tail gain sum, tail loss sum) over configured tailglfigures (tailgainlossratio|tailgain|tailloss|tailspread journaled, tailgainlossratio exact, bad tailglfigures refused named) so an agent states a tail gain loss ratio of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`tail-gain-loss-ratio-configured` / `tail-gain-loss-ratio-queried`
+/ `tail-gain-loss-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure tailglfigures: [0.48, 0.16] journaling
+tailgainlossratio:3.000000|tailgain:0.480000|tailloss:0.160000|tailspread:0.320000
+and tailspread=0.320000; query probe 1 returns tailgainlossratio 3.000000 exact (bad
+tailglfigures, bad probe refused; query before
+configure refused). Status reports the tailgainlossratio/tailspread or
+empty. Config carries tailglfigures/result/tailspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts tail-gain-loss-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TailGainLossRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-tail-gain-loss-ratio.ts`, section `tail-gain-loss-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
