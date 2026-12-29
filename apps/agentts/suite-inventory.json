@@ -11437,6 +11437,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "kelly-fractional",
+   "file": "tests/test-kelly-fractional.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "kelly-fractional trap suite (sequence 2026-12-29f (PM) slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

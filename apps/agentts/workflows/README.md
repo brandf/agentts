@@ -35198,6 +35198,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1265 kelly-fractional trap (sequence 2026-12-29f (PM) slice 3)
+
+**What.** `kellyFractional({name?, op, kellyfracfigures?, probe?})`
+durable named configure/query/status, exact Kelly fractional for kellyfracfigures parameters (full Kelly fraction, sizing fraction) over configured kellyfracfigures (kellyfractional|fullkelly|fraction|kellyspread journaled, kellyfractional exact, bad kellyfracfigures refused named) so an agent states a fractional Kelly size of zero point two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kelly-fractional-configured` / `kelly-fractional-queried`
+/ `kelly-fractional-status`; a SIGKILL replay returns the stored result
+exactly once). Configure kellyfracfigures: [0.4, 0.5] journaling
+kellyfractional:0.200000|fullkelly:0.400000|fraction:0.500000|kellyspread:0.200000
+and kellyspread=0.200000; query probe 1 returns kellyfractional 0.200000 exact (bad
+kellyfracfigures, bad probe refused; query before
+configure refused). Status reports the kellyfractional/kellyspread or
+empty. Config carries kellyfracfigures/result/kellyspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kelly-fractional list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KellyFractionalRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kelly-fractional.ts`, section `kelly-fractional`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
