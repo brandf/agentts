@@ -34648,6 +34648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1243 conditional-sharpe-ratio trap (sequence 2026-12-29c (PM) slice 2)
+
+**What.** `conditionalSharpeRatio({name?, op, conditionalsharpefigures?, probe?})`
+durable named configure/query/status, exact Conditional Sharpe ratio for conditionalsharpefigures parameters (excess return, conditional value-at-risk) over configured conditionalsharpefigures (conditionalsharpe|excessreturn|conditionalvar|conditionalpremium journaled, conditionalsharpe exact, bad conditionalsharpefigures refused named) so an agent states a conditional Sharpe ratio of one point five, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`conditional-sharpe-ratio-configured` / `conditional-sharpe-ratio-queried`
+/ `conditional-sharpe-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure conditionalsharpefigures: [0.15, 0.1] journaling
+conditionalsharpe:1.500000|excessreturn:0.150000|conditionalvar:0.100000|conditionalpremium:0.500000
+and conditionalpremium=0.500000; query probe 1 returns conditionalsharpe 1.500000 exact (bad
+conditionalsharpefigures, bad probe refused; query before
+configure refused). Status reports the conditionalsharpe/conditionalpremium or
+empty. Config carries conditionalsharpefigures/result/conditionalpremium= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts conditional-sharpe-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ConditionalSharpeRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-conditional-sharpe-ratio.ts`, section `conditional-sharpe-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

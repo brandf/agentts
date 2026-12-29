@@ -11239,6 +11239,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "conditional-sharpe-ratio",
+   "file": "tests/test-conditional-sharpe-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "conditional-sharpe-ratio trap suite (sequence 2026-12-29c (PM) slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
