@@ -1226,6 +1226,7 @@ import {
   resolveBlendabilityRatioTrap,
   resolveErlangCWaitingTrap,
   resolveKingmanWaitingApproximationTrap,
+  resolveBlack76CallTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -36371,6 +36372,30 @@ export class Host {
       }));
   }
 
+  /** Queryable black-76-call (sequence 2026-12-28 (PM) slice 3):
+   * journaled black-76-call-configured, black-76-call-queried, black-76-call-status records, optionally filtered by name. */
+  listBlack76Call(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`black-76-call refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`black-76-call refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["black-76-call-configured", "black-76-call-queried", "black-76-call-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        black76CallStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -45119,6 +45144,11 @@ export class Host {
         // Kingman waiting approximation trap (sequence 2026-12-28 (PM) slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveKingmanWaitingApproximationTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "black76Call": {
+        // Black 76 call trap (sequence 2026-12-28 (PM) slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveBlack76CallTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

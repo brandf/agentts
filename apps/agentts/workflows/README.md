@@ -34148,6 +34148,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1223 black-76-call trap (sequence 2026-12-28 (PM) slice 3)
+
+**What.** `black76Call({name?, op, black76figures?, probe?})`
+durable named configure/query/status, exact Black-76 futures call price for black76figures parameters (forward, strike, years to expiry, risk-free rate, volatility; substituted for black-scholes-call, already present as black-scholes-option) over configured black76figures (callprice/done/dtwo/forward journaled, callprice exact, bad black76figures refused named, negative volatility refused) so an agent states a call price of about seven fifty eight on an at-the-money future, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`black-76-call-configured` / `black-76-call-queried`
+/ `black-76-call-status`; a SIGKILL replay returns the stored result
+exactly once). Configure black76figures: [100, 100, 1, 0.05, 0.2] journaling
+callprice:7.577082|done:0.100000|dtwo:-0.100000|forward:100.000000
+and discountfactor=0.951229; query probe 1 returns callprice 7.577082 exact (bad
+black76figures, bad probe refused; query before
+configure refused). Status reports the callprice/discountfactor or
+empty. Config carries black76figures/result/discountfactor= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts black-76-call list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `Black76CallRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-black-76-call.ts`, section `black-76-call`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

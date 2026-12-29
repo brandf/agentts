@@ -11059,6 +11059,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "black-76-call",
+   "file": "tests/test-black-76-call.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "black-76-call trap suite (sequence 2026-12-28 (PM) slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

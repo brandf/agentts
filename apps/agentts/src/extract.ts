@@ -1240,6 +1240,7 @@ export const WRAPPER_NAMES = new Set([
   "blendabilityRatio",
   "erlangCWaiting",
   "kingmanWaitingApproximation",
+  "black76Call",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -2406,6 +2407,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   blendabilityRatio: ["BlendabilityRatioSpec", "BlendabilityRatioResult"],
   erlangCWaiting: ["ErlangCWaitingSpec", "ErlangCWaitingResult"],
   kingmanWaitingApproximation: ["KingmanWaitingApproximationSpec", "KingmanWaitingApproximationResult"],
+  black76Call: ["Black76CallSpec", "Black76CallResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
