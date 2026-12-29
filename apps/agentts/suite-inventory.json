@@ -11635,6 +11635,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "monte-carlo-var",
+   "file": "tests/test-monte-carlo-var.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "monte-carlo-var trap suite (sequence 2026-12-29i (PM) slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -35748,6 +35748,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1287 monte-carlo-var trap (sequence 2026-12-29i (PM) slice 4)
+
+**What.** `monteCarloVar({name?, op, mcvarfigures?, probe?})`
+durable named configure/query/status, exact Monte Carlo VaR for mcvarfigures parameters (simulated loss sum, simulations) over configured mcvarfigures (montecarlovar|simlosssum|simulations|mcspread journaled, montecarlovar exact, bad mcvarfigures refused named) so an agent states a Monte Carlo VaR of zero point one two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`monte-carlo-var-configured` / `monte-carlo-var-queried`
+/ `monte-carlo-var-status`; a SIGKILL replay returns the stored result
+exactly once). Configure mcvarfigures: [0.84, 7] journaling
+montecarlovar:0.120000|simlosssum:0.840000|simulations:7.000000|mcspread:0.720000
+and mcspread=0.720000; query probe 1 returns montecarlovar 0.120000 exact (bad
+mcvarfigures, bad probe refused; query before
+configure refused). Status reports the montecarlovar/mcspread or
+empty. Config carries mcvarfigures/result/mcspread= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts monte-carlo-var list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MonteCarloVarRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-monte-carlo-var.ts`, section `monte-carlo-var`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
